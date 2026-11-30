@@ -66,7 +66,7 @@ allowBuilds:
 
 要点：
 
-- **每个包各一个键**，键里的包名段必须是该包自己的 `@zhidal/…` 名（写错包名会被 pnpm 直接拒，报 `not in the allowBuilds allowlist`）；第二个键是「看板模式」插件 `@zhidal/dsh-kanban-mode`（该包为 private，只能 git 或 link 装）。
+- **每个包各一个键**，键里的包名段必须是该包自己的 `@zhidal/…` 名（写错包名会被 pnpm 直接拒，报 `not in the allowBuilds allowlist`）；第二个键是「看板模式」插件 `@zhidal/dsh-kanban-mode`（npm 安装不需要这一步，git 安装才要为它单独加键）。
 - **sha 段是 40 位完整 commit sha**，随远端提交变化——每次更新远端提交后都要把两个键的 sha 一起改掉，否则装到的是旧提交。
 - 键内含 `#` 与 URL，须用 YAML 引号包裹；`pnpm` 打印的示例漏了引号，照抄会得到 `bad indentation of a mapping entry`。
 - 仓库根 `prepare` 已改为 `lefthook install || exit 0`：git 安装时 pnpm 会在**无 `.git` 的解包目录**里跑嵌套 `pnpm install`，`lefthook install` 在那里必然报 `fatal: not a git repository` 并中断整条安装。
