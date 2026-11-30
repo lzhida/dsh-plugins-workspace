@@ -150,15 +150,54 @@ export function FloatRow(
   );
 }
 
-/** 原生 select 行（fallbackMode 枚举；避免新增 Radix Select 依赖）。 */
+/** 原生 select 行（fallbackMode 枚举、兜底模型下拉；避免新增 Radix Select 依赖）。 */
 export function SelectRow(
   props: FieldRowProps & {
     value: string;
-    options: ReadonlyArray<{ value: string; label: string }>;
+    /** 选项；带 group 的连续项渲染进 <optgroup label=groupLabel ?? group>。 */
+    options: ReadonlyArray<{
+      value: string;
+      label: string;
+      group?: string;
+      groupLabel?: string;
+    }>;
     onChange: (value: string) => void;
     id: string;
   },
 ): React.ReactElement {
+  const rendered: React.ReactNode[] = [];
+  let index = 0;
+  while (index < props.options.length) {
+    const option = props.options[index];
+    if (!option) break;
+    if (option.group === undefined) {
+      rendered.push(
+        <option key={option.value} value={option.value}>
+          {option.label}
+        </option>,
+      );
+      index += 1;
+      continue;
+    }
+    const group = option.group;
+    const groupLabel = option.groupLabel ?? group;
+    const items: React.ReactNode[] = [];
+    while (index < props.options.length) {
+      const item = props.options[index];
+      if (!item || item.group !== group) break;
+      items.push(
+        <option key={item.value} value={item.value}>
+          {item.label}
+        </option>,
+      );
+      index += 1;
+    }
+    rendered.push(
+      <optgroup key={group} label={groupLabel}>
+        {items}
+      </optgroup>,
+    );
+  }
   return (
     <div className="flex items-center justify-between gap-3 py-1.5">
       <FieldLabels label={props.label} hint={props.hint} htmlFor={props.id} />
@@ -174,11 +213,7 @@ export function SelectRow(
         onChange={(event) => props.onChange(event.target.value)}
         aria-label={props.label}
       >
-        {props.options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
+        {rendered}
       </select>
     </div>
   );

@@ -1003,7 +1003,7 @@ interface JudgeResult {
 declare function judgeOnce(req: JudgeRequest): Promise<JudgeResult>;
 ```
 
-- **裁判模型来源**：优先 `fallbackProvider` + `fallbackModel`（非空时）；否则用**会话当前模型**（宿主 `ctx.llm` 路由）。两者都不可用 → `arbiter-unavailable`（**不静默失败**）。
+- **裁判模型来源**：优先 `fallbackProvider` + `fallbackModel`（**两字段须同时非空**才算显式配置）；否则用**会话当前模型**（宿主 `ctx.llm` 路由）。两者都不可用 → `arbiter-unavailable`（**不静默失败**）。设置页「裁判模型」为单下拉，一次选择同时写入两字段；默认项「会话当前的模型（默认）」即两字段留空（12/12 落地）。
 - `judgeOnce` 内部：防递归 + 预算闸 + 记账三件事在此封装层生效。
 
 ### 10.3 兜底 meta 与工具出参（7/11 实现定稿）

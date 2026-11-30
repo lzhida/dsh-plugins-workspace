@@ -17,6 +17,12 @@ import {
   VERIFY_ROUTE_PATH,
 } from '../constants.ts';
 import { staticT } from '../dict.ts';
+import { useModelCatalog } from '../hooks.ts';
+import {
+  buildRouteOptions,
+  routeValueOf,
+  splitRouteValue,
+} from '../lib/fallback-route.ts';
 import {
   beginDraft,
   buildMutations,
@@ -34,7 +40,7 @@ import {
   startVerify,
   type VerifyStatus,
 } from '../lib/verify.ts';
-import type { CardProps, ConfigScope } from '../types.ts';
+import type { CardProps, ConfigScope, RemoteSessionFace } from '../types.ts';
 import { Badge } from './ui/badge.tsx';
 import { Button } from './ui/button.tsx';
 import {
@@ -48,6 +54,8 @@ import {
 export interface DecisionCardProps extends CardProps {
   /** configForms scope（plugin.tsx 注入）。 */
   scope: ConfigScope;
+  /** remote.session 服务（模型目录数据源；缺失时下拉只剩默认项）。 */
+  session?: RemoteSessionFace;
 }
 
 /** 渲染入口（summary 视图不进 hooks——保持 llm-fallback 同款守卫）。 */
@@ -76,6 +84,7 @@ function DecisionCardPage(props: DecisionCardProps): React.ReactElement {
   const [verifyStatus, setVerifyStatus] = React.useState<VerifyStatus>(
     INITIAL_VERIFY_STATUS,
   );
+  const { cat, reload } = useModelCatalog(props.session);
 
   React.useEffect(() => {
     const unsubscribe = scope.subscribe(() => setSnap(scope.getSnapshot()));
@@ -89,6 +98,17 @@ function DecisionCardPage(props: DecisionCardProps): React.ReactElement {
   const view = resolveView(saved, draft);
   const dirty = isDirty(view, saved);
   const readonly = snap.writable !== true;
+  const routeValue = routeValueOf(view.fallbackProvider, view.fallbackModel);
+  const routeOptions = React.useMemo(
+    () =>
+      buildRouteOptions(
+        cat.groups,
+        view.fallbackProvider,
+        view.fallbackModel,
+        t('field.fallbackRoute.session'),
+      ),
+    [cat.groups, view.fallbackProvider, view.fallbackModel, t],
+  );
 
   const update = (
     key: keyof typeof view,
@@ -382,22 +402,48 @@ function DecisionCardPage(props: DecisionCardProps): React.ReactElement {
         disabled={readonly || busy}
         onChange={(checked) => update('fallbackEnabled', checked)}
       />
-      <TextRow
-        id="dt-fallback-provider"
-        label={t('field.fallbackProvider')}
-        hint={t('field.fallbackProvider.hint')}
-        value={view.fallbackProvider}
+      <SelectRow
+        id="dt-fallback-route"
+        label={t('field.fallbackRoute')}
+        hint={t('field.fallbackRoute.hint')}
+        value={routeValue}
+        options={routeOptions}
         disabled={readonly || busy}
-        onChange={(value) => update('fallbackProvider', value)}
+        onChange={(value) => {
+          const { provider, model } = splitRouteValue(value);
+          update('fallbackProvider', provider);
+          update('fallbackModel', model);
+        }}
       />
-      <TextRow
-        id="dt-fallback-model"
-        label={t('field.fallbackModel')}
-        hint={t('field.fallbackModel.hint')}
-        value={view.fallbackModel}
-        disabled={readonly || busy}
-        onChange={(value) => update('fallbackModel', value)}
-      />
+      {cat.status === 'loading' && cat.groups.length === 0 ? (
+        <div className="flex justify-end py-1">
+          <span className="text-[12px] text-muted-foreground">
+            {t('fallback.catalogLoading')}
+          </span>
+        </div>
+      ) : null}
+      {cat.status === 'error' ? (
+        <div className="flex items-center justify-end gap-2 py-1">
+          <span className="text-[12px] text-muted-foreground">
+            {t('fallback.catalogError')}
+          </span>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={reload}
+            aria-label={t('fallback.catalogRetry')}
+          >
+            {t('fallback.catalogRetry')}
+          </Button>
+        </div>
+      ) : null}
+      {cat.status === 'ready' && cat.groups.length === 0 ? (
+        <div className="flex justify-end py-1">
+          <span className="text-[12px] text-muted-foreground">
+            {t('fallback.catalogEmpty')}
+          </span>
+        </div>
+      ) : null}
       <FloatRow
         id="dt-fallback-min-confidence"
         label={t('field.fallbackMinConfidence')}

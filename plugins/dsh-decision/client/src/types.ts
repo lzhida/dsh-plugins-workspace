@@ -3,7 +3,7 @@
  * factory 注入的 require 解析 react，其余一律窄接口）。
  *
  * 形状对齐 plugins/dsh-llm-fallback/client/src/types.ts（同仓先例），
- * 裁掉目录/远端面（本卡不消费 modelCatalog）。
+ * 目录/远端面取窄接口（兜底模型下拉消费 remote.session.modelCatalog）。
  *
  * @module dsh-decision/client/types
  */
@@ -53,12 +53,34 @@ export type SlotsFace = {
   register(options: SlotOptions, component: unknown): () => void;
 };
 
+/** 宿主模型目录条目（remote.session.modelCatalog 的返回形状，窄接口）。 */
+export type CatalogModel = { id: string; name?: string | null };
+export type CatalogGroup = {
+  id: string;
+  name?: string | null;
+  models: CatalogModel[];
+};
+export type ModelCatalogResponse = {
+  ok: boolean;
+  value?: {
+    groups?: CatalogGroup[];
+    failures?: Array<{ id: string }>;
+  } | null;
+};
+
+/** remote.session 服务最小面（模型目录查询）。 */
+export type RemoteSessionFace = {
+  modelCatalog(): Promise<ModelCatalogResponse>;
+};
+export type RemoteFace = { session: RemoteSessionFace };
+
 /** 客户端插件上下文（effect 为可选——client fiber 上可用）。 */
 export type ClientContext = {
   effect(fn: () => () => void, label?: string): void;
   locale?: LocaleFace;
   configForms: ConfigFormsFace;
   slots: SlotsFace;
+  remote?: RemoteFace;
 };
 
 /** 客户端插件三符号。 */

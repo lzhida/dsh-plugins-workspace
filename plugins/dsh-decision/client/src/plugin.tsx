@@ -28,7 +28,13 @@ import type { ClientContext, TFn } from './types.ts';
 export const name = PLUGIN_NAME;
 
 /** 宿主注入的服务（web seed 短名；与 fanqie-novel 同款口径）。 */
-export const inject = ['slots', 'locale', 'configForms'];
+export const inject = [
+  'slots',
+  'locale',
+  'remote',
+  'remote.session',
+  'configForms',
+];
 
 export function apply(ctx: ClientContext): void {
   const locale = ctx.locale;
@@ -51,7 +57,14 @@ export function apply(ctx: ClientContext): void {
     view?: 'summary' | 'page';
     t?: TFn;
   }): React.ReactElement {
-    return <DecisionCard {...slotProps} t={t} scope={scope} />;
+    return (
+      <DecisionCard
+        {...slotProps}
+        t={t}
+        scope={scope}
+        session={ctx.remote?.session}
+      />
+    );
   }
 
   ctx.effect(

@@ -148,17 +148,32 @@ define(
   'Cascade: unconfigured / failed / low-confidence calls fall back to the judge model.',
   '级联回退：未配置 / 调用失败 / 低置信时交给裁判模型。',
 );
-define('field.fallbackProvider', 'Judge provider', '裁判 provider');
+define('field.fallbackRoute', 'Judge model', '裁判模型');
 define(
-  'field.fallbackProvider.hint',
-  'Empty = use the session current model.',
-  '留空 = 使用会话当前模型。',
+  'field.fallbackRoute.hint',
+  'First entry = session current model (default). Pick any other entry to pin the judge to a specific model.',
+  '第一项 = 会话当前的模型（默认）；选其他项即把裁判固定到指定模型。',
 );
-define('field.fallbackModel', 'Judge model', '裁判模型');
 define(
-  'field.fallbackModel.hint',
-  'Empty = use the session current model.',
-  '留空 = 使用会话当前模型。',
+  'field.fallbackRoute.session',
+  'Session current model (default)',
+  '会话当前的模型（默认）',
+);
+define(
+  'fallback.catalogLoading',
+  'Loading model catalog…',
+  '正在加载模型目录…',
+);
+define(
+  'fallback.catalogError',
+  'Model catalog unavailable.',
+  '模型目录不可用。',
+);
+define('fallback.catalogRetry', 'Retry', '重试');
+define(
+  'fallback.catalogEmpty',
+  'No model configured in the host yet.',
+  '宿主尚未配置任何模型。',
 );
 define('field.fallbackMinConfidence', 'Min confidence', '置信度门控');
 define(

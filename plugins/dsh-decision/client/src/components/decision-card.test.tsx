@@ -326,6 +326,162 @@ describe('DecisionCard page view', () => {
     expect(String(errorOp?.value)).toContain('连接被拒绝');
   });
 
+  it('兜底模型下拉：第一项是会话当前模型，其余按 provider 分组（显示名优先）', async () => {
+    const session = {
+      modelCatalog: async () => ({
+        ok: true,
+        value: {
+          groups: [
+            {
+              id: 'anthropic',
+              name: 'Anthropic',
+              models: [
+                { id: 'claude-sonnet-4', name: 'Claude Sonnet 4' },
+                { id: 'claude-opus-4', name: null },
+              ],
+            },
+            {
+              id: 'deepseek',
+              models: [{ id: 'deepseek-chat', name: 'DeepSeek Chat' }],
+            },
+          ],
+        },
+      }),
+    };
+    render(<DecisionCard scope={makeScope()} session={session} />);
+    const select = screen.getByRole('combobox', {
+      name: t('field.fallbackRoute'),
+    }) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(select.querySelectorAll('option').length).toBe(4);
+    });
+    const options = Array.from(select.querySelectorAll('option'));
+    expect(options[0]?.value).toBe('');
+    expect(options[0]?.textContent).toBe(t('field.fallbackRoute.session'));
+    expect(options[1]?.value).toBe('anthropic/claude-sonnet-4');
+    expect(options[2]?.value).toBe('anthropic/claude-opus-4');
+    expect(options[3]?.value).toBe('deepseek/deepseek-chat');
+    const groups = Array.from(select.querySelectorAll('optgroup'));
+    expect(groups.map((group) => group.getAttribute('label'))).toEqual([
+      'Anthropic',
+      'deepseek',
+    ]);
+  });
+
+  it('选回第一项（会话当前模型）后保存把两字段写回空串', async () => {
+    const mutate = vi.fn(async (ops: MutationOp[], revision: number) => {
+      void ops;
+      void revision;
+    });
+    const session = {
+      modelCatalog: async () => ({
+        ok: true,
+        value: {
+          groups: [
+            {
+              id: 'deepseek',
+              models: [{ id: 'deepseek-chat', name: 'DeepSeek Chat' }],
+            },
+          ],
+        },
+      }),
+    };
+    render(
+      <DecisionCard
+        scope={makeScope({
+          mutate,
+          value: {
+            fallbackProvider: 'deepseek',
+            fallbackModel: 'deepseek-chat',
+          },
+        })}
+        session={session}
+      />,
+    );
+    const select = screen.getByRole('combobox', {
+      name: t('field.fallbackRoute'),
+    }) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(select.value).toBe('deepseek/deepseek-chat');
+    });
+    fireEvent.change(select, { target: { value: '' } });
+    expect(screen.getByText(t('common.unsaved'))).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: t('common.save') }));
+    await waitFor(() => {
+      expect(mutate).toHaveBeenCalledTimes(1);
+    });
+    const ops = mutate.mock.calls[0]?.[0] as Array<{
+      path: string[];
+      value: unknown;
+    }>;
+    expect(ops.find((op) => op.path[0] === 'fallbackProvider')?.value).toBe('');
+    expect(ops.find((op) => op.path[0] === 'fallbackModel')?.value).toBe('');
+  });
+
+  it('选中下拉项后保存同时写回 fallbackProvider 与 fallbackModel', async () => {
+    const mutate = vi.fn(async (ops: MutationOp[], revision: number) => {
+      void ops;
+      void revision;
+    });
+    const session = {
+      modelCatalog: async () => ({
+        ok: true,
+        value: {
+          groups: [
+            {
+              id: 'deepseek',
+              models: [{ id: 'deepseek-chat', name: 'DeepSeek Chat' }],
+            },
+          ],
+        },
+      }),
+    };
+    render(<DecisionCard scope={makeScope({ mutate })} session={session} />);
+    const select = screen.getByRole('combobox', {
+      name: t('field.fallbackRoute'),
+    }) as HTMLSelectElement;
+    await waitFor(() => {
+      expect(select.querySelectorAll('option').length).toBe(2);
+    });
+    fireEvent.change(select, { target: { value: 'deepseek/deepseek-chat' } });
+    expect(screen.getByText(t('common.unsaved'))).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: t('common.save') }));
+    await waitFor(() => {
+      expect(mutate).toHaveBeenCalledTimes(1);
+    });
+    const ops = mutate.mock.calls[0]?.[0] as Array<{
+      path: string[];
+      value: unknown;
+    }>;
+    expect(ops.find((op) => op.path[0] === 'fallbackProvider')?.value).toBe(
+      'deepseek',
+    );
+    expect(ops.find((op) => op.path[0] === 'fallbackModel')?.value).toBe(
+      'deepseek-chat',
+    );
+  });
+
+  it('目录加载失败时给出错误文案与重试按钮', async () => {
+    let attempts = 0;
+    const session = {
+      modelCatalog: async () => {
+        attempts += 1;
+        if (attempts === 1) throw new Error('catalog unavailable');
+        return { ok: true, value: { groups: [] } };
+      },
+    };
+    render(<DecisionCard scope={makeScope()} session={session} />);
+    await screen.findByText(t('fallback.catalogError'));
+    const retry = screen.getByRole('button', {
+      name: t('fallback.catalogRetry'),
+    });
+    fireEvent.click(retry);
+    await waitFor(() => {
+      expect(attempts).toBe(2);
+    });
+    await screen.findByText(t('fallback.catalogEmpty'));
+  });
+
   it('保存冲突（SETTINGS_CONFLICT）显示冲突文案，其它错误显示错误文案', async () => {
     const conflictError = Object.assign(new Error('stale'), {
       code: 'SETTINGS_CONFLICT',

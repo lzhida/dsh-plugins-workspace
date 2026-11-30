@@ -168,7 +168,7 @@ dsh plugin add link:<仓库绝对路径>/plugins/dsh-decision       # link: 必�
 
 - **三条触发路径**：T1 未配置模型（`model-not-configured`）、T2 调用失败（`model-call-failed` / `model-timeout` / `model-invalid-response`）、T3 置信度低于 `fallbackMinConfidence`（decide 另看 `agreement`）。T1/T2 由统一调用层内部兜底，T3 由工具层挂点。
 - **只对 decide / gate 生效**：自动兜底仅作用于 `decision_decide` 与 `decision_gate`；显式仲裁由 `decision_arbiter` 单独调用（10/11 落地），二者共用同一裁判通道、互不递归。
-- **裁判路由优先级**：设置页显式填写的 `fallbackProvider` + `fallbackModel`（`origin=explicit-config`）→ 否则用**会话当前模型**（`origin=session-model`，插件侧从宿主会话投影 best-effort 读取）→ 都取不到则返回 `arbiter-unavailable`（**不猜模型**）。
+- **裁判路由优先级**：设置页「裁判模型」下拉里**显式选中**的模型（写入 `fallbackProvider` + `fallbackModel`，`origin=explicit-config`；下拉第一项「会话当前的模型（默认）」= 两字段留空）→ 否则用**会话当前模型**（`origin=session-model`，插件侧从宿主会话投影 best-effort 读取）→ 都取不到则返回 `arbiter-unavailable`（**不猜模型**）。
 - **meta 出参**：触发兜底时出参带 `fallback` 块（`triggered` / `trigger` / `route` / `originalSource` / `originalConfidence` / `error`），同时 `source` 变为 `llm-fallback-judge`；兜底失败**保留首判原错误码**（裁判原因并入 `error.details.judgeError`），首判成功时**维持首判结论**只标注 `fallback.triggered=false`（不产无来源结论）；未触发时该块整体省略。
 - **预算与记账**：裁判调用走独立配额 `fallbackMaxCallsPerDay`（只统计裁判条目），不与主三维闸混算；账本用 `source='llm-fallback-judge'` + `mode='auto-fallback' | 'explicit-arbiter'` 区分，裁判失败另落一条 `status='error'` 条目。
 - **契约**：完整口径见 [`docs/decision-tools-contract.md`](docs/decision-tools-contract.md) §10.1–§10.3。
