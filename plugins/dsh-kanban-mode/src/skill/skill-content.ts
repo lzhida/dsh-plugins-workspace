@@ -7,14 +7,14 @@
  *   - 七步骨架（§0 环境门禁 → §7 回报）、4.5–4.11 深度调研与依赖规范、
  *     Pitfalls、Verification、硬约束汇总逐节忠实搬运；
  *   - 环境性表述内联本地化：删除「~/.dsh/skills 目录隔离」等用户本机表述，
- *     「无 taskboard_* 工具即停」门禁语义保留（由工具清单判定）；
+ *     「无 kanban_* 工具即停」门禁语义保留（由工具清单判定）；
  *   - 正文开头加内联声明：在看板模式下取代用户级副本的建卡职责；
  *     差异清单见包内 docs/skill-vs-user-skill.md。
  *
  * 测试锚点（src/skill/skill-content.test.ts 依赖，改动正文前先对齐）：
  *   SKILL_NAME === 'kanban-task-create'；正文含系列命名模板「<主题>系列 n/N：
  *   <祈使短句>」、四条 blockedBy 报错原文、`in_progress` / `exit_plan_mode` /
- *   `taskboard_list` / `backlog`、prompt 四段关键词（先读后动 / 执行位置 /
+ *   `kanban_list` / `backlog`、prompt 四段关键词（先读后动 / 执行位置 /
  *   依赖与门禁 / 交接纪律）、「完成由用户确认」、§0 门禁关键词、Git 收尾
  *   条件式口径（「变更请求与工作树」「PR URL」「按仓库常规 git 纪律」）；
  *   正文不含 C:\Users 等用户本机路径与 ~/.dsh / ~/.agents / user-dsh 表述。
@@ -27,7 +27,7 @@ export const SKILL_NAME = 'kanban-task-create';
 
 /** 一句话描述（何时使用；随 name 进入会话 skill 目录）。 */
 export const SKILL_DESCRIPTION =
-  '在看板模式（@zhidal/dsh-kanban-mode）会话中把用户口述需求整理成决策完整的任务卡并用 taskboard_create 建到 dsh-taskboard 看板：用户说「建任务 / 建卡 / 上看板 / 加个 todo / 排个任务」时使用；复杂需求拆系列多卡，治理 / 提取 / 派生 / 功能 / 新功能方案类先做建卡前事实调研再落卡；多卡存在真实先后依赖时用 blockedBy 落机器门禁、按拓扑序建卡（依赖门禁还需依赖总开关开启，见正文 4.11.0）。';
+  '在看板模式（@zhidal/dsh-kanban-mode）会话中把用户口述需求整理成决策完整的任务卡并用 kanban_create 建到 dsh-kanban 看板：用户说「建任务 / 建卡 / 上看板 / 加个 todo / 排个任务」时使用；复杂需求拆系列多卡，治理 / 提取 / 派生 / 功能 / 新功能方案类先做建卡前事实调研再落卡；多卡存在真实先后依赖时用 blockedBy 落机器门禁、按拓扑序建卡（依赖门禁还需依赖总开关开启，见正文 4.11.0）。';
 
 /**
  * skill 正文（模板字符串常量；行内反引号一律转义为 \`，正文不得出现 `${`
@@ -41,18 +41,18 @@ export const SKILL_CONTENT = `\
 > 正文与用户级原版同源，仅环境性表述做了内联本地化，差异清单见包内
 > docs/skill-vs-user-skill.md。
 
-把用户一句话需求按 DSH plan mode 纪律加工成**决策完整的任务卡**（复杂需求拆系列多卡），经用户确认后用 \`taskboard_create\` 落板；卡片表述不得直录用户原话。本 skill 只负责建卡侧纪律：不认领、不执行、不代移状态——**完成由用户确认**（done 是用户的确认动作，建卡方永不代点）。
+把用户一句话需求按 DSH plan mode 纪律加工成**决策完整的任务卡**（复杂需求拆系列多卡），经用户确认后用 \`kanban_create\` 落板；卡片表述不得直录用户原话。本 skill 只负责建卡侧纪律：不认领、不执行、不代移状态——**完成由用户确认**（done 是用户的确认动作，建卡方永不代点）。
 
 ## 0. 环境门禁（最先执行）
 
 - 本 skill 由 @zhidal/dsh-kanban-mode 插件内联注册（source=bundled），适用性不靠用户级 skill 目录隔离保证，由下面的工具门禁兜底。
-- 会话工具清单**没有 \`taskboard_*\` 工具** → 立即停止：不模拟建卡、不输出「任务已创建」话术（本 skill 只在装载了 dsh-taskboard 的 DSH 会话里生效）。
+- 会话工具清单**没有 \`kanban_*\` 工具** → 立即停止：不模拟建卡、不输出「任务已创建」话术（本 skill 只在装载了 dsh-kanban 的 DSH 会话里生效）。
 - 佐证（可选）：存在 \`DSH_SESSION_ID\` / \`DSH_PROFILE\` 环境变量即在 DSH shell 内。
-- 只用 \`taskboard_*\` 工具族；\`team_task_*\` 是 agent 团队共享板，不属本 skill，勿混用。
+- 只用 \`kanban_*\` 工具族；\`team_task_*\` 是 agent 团队共享板，不属本 skill，勿混用。
 - **插件版本探测（决定能不能用依赖门禁；插件 0.10.1 起两层判据缺一不可）**：插件 0.10.1 给看板设置加了「启用任务依赖」总开关（\`dependenciesEnabled\`）——**本仓 vendored 版缺省开启（本地有意偏离，见 4.11.0），上游官方缺省关闭**，用户可随时显式关闭。只看「schema 有 \`blockedBy\` 参数」就判可用会假阳性。
-- **层 1 版本层**：看**工具 schema**——\`taskboard_create\` / \`taskboard_update\` 的参数里出现 \`blockedBy\` ⇒ 插件 ≥ 0.10.0（版本支持依赖门禁，见 4.11）；没有这个参数 ⇒ 0.9.x，**不要传 \`blockedBy\`**（工具 schema 会拒绝未知参数），直接走 4.11.6 的文字兜底。
+- **层 1 版本层**：看**工具 schema**——\`kanban_create\` / \`kanban_update\` 的参数里出现 \`blockedBy\` ⇒ 插件 ≥ 0.10.0（版本支持依赖门禁，见 4.11）；没有这个参数 ⇒ 0.9.x，**不要传 \`blockedBy\`**（工具 schema 会拒绝未知参数），直接走 4.11.6 的文字兜底。
 - **层 2 总开关层（插件 0.10.1 起）**：总开关关闭时 \`blockedBy\` 参数仍在 schema 里，但建卡 / 改卡传了会被**静默丢弃**（不报错、不挂前置），四类门禁全部不拦截，「·前置 / 前置任务」读面也消失——必须确认总开关处于开启态才能落机器门禁（探测方法见下条，机制见 4.11.0）。
-- **开关态探测（写后回读，两层都过才可用）**：找一张已知带前置的卡 \`taskboard_get\`，详情出现「前置任务: …」行 ⇒ 总开关开启；板上一张带前置的卡都没有时，用一次带 \`blockedBy\` 的建卡 / 改卡做写后回读：回读出现前置行 ⇒ 判**可用**；回读无前置行 ⇒ 判**不可用**（总开关被关闭），走 4.11.6 的文字兜底，并把拆分表的「前置（blockedBy）」列改回「仅文字顺序」。**探测完必须清理**：改卡探测回读后用 \`taskboard_update\` 传 \`blockedBy: []\` 还原（否则该卡会凭空多出前置、真实改变门禁语义）；建卡探测用完先解引用再删卡，别把探测卡留在板上。**读不到前置行有两种可能**——该卡本来就没有前置，或总开关关闭（读面判读见 4.11.1，机制见 4.11.0）。
+- **开关态探测（写后回读，两层都过才可用）**：找一张已知带前置的卡 \`kanban_get\`，详情出现「前置任务: …」行 ⇒ 总开关开启；板上一张带前置的卡都没有时，用一次带 \`blockedBy\` 的建卡 / 改卡做写后回读：回读出现前置行 ⇒ 判**可用**；回读无前置行 ⇒ 判**不可用**（总开关被关闭），走 4.11.6 的文字兜底，并把拆分表的「前置（blockedBy）」列改回「仅文字顺序」。**探测完必须清理**：改卡探测回读后用 \`kanban_update\` 传 \`blockedBy: []\` 还原（否则该卡会凭空多出前置、真实改变门禁语义）；建卡探测用完先解引用再删卡，别把探测卡留在板上。**读不到前置行有两种可能**——该卡本来就没有前置，或总开关关闭（读面判读见 4.11.1，机制见 4.11.0）。
 
 ## 1. 需求澄清
 
@@ -71,19 +71,19 @@ export const SKILL_CONTENT = `\
 
 ## 2. 看板侦察
 
-调用 \`taskboard_list\`（不带过滤，或按推断的项目过滤）：
+调用 \`kanban_list\`（不带过滤，或按推断的项目过滤）：
 
 1. **确定 workspaceId（必填字段）**
-   - 0.9.5 起 \`taskboard_list\` / \`taskboard_create\` 的 \`workspaceId\` 接受**已注册项目 ID 或该项目根目录绝对路径**（相对路径 / 未注册子目录无效；创建时内部统一存为项目 ID）。
-   - 确定顺序：目标项目根目录已知（如本会话 cwd 即项目根）→ 直接传绝对路径；否则从 \`taskboard_list\` 返回任务或同项目 \`taskboard_get\` 取样；仍无法判断 → 问用户，**绝不猜测或编造**。
+   - 0.9.5 起 \`kanban_list\` / \`kanban_create\` 的 \`workspaceId\` 接受**已注册项目 ID 或该项目根目录绝对路径**（相对路径 / 未注册子目录无效；创建时内部统一存为项目 ID）。
+   - 确定顺序：目标项目根目录已知（如本会话 cwd 即项目根）→ 直接传绝对路径；否则从 \`kanban_list\` 返回任务或同项目 \`kanban_get\` 取样；仍无法判断 → 问用户，**绝不猜测或编造**。
    - 传错返回 \`not_found\`：纠错信息给出本会话所属项目的 \`workspaceId=<id>\`（无归属时至多列 8 个候选）→ 按提示重试。过滤参数错误不再静默为空：未注册项目 \`not_found\`；拼错的 status / urgency \`invalid_input\` 并列合法值。
    - 看板为空或要建到新项目 → 直接问用户要项目 ID 或项目根目录（DSH Web GUI 看板设置里可查）。
 2. **查重**：已有相似 / 重复 todo（同目标或同涉及范围）→ 先报告给用户，问「新建一张，还是复用 / 更新现有卡」，得到答复前不建卡。提取型查重要覆盖**同名 / 近义功能**的历史卡：名称相近但主题不同（如已完结的旧「同名功能播放优化」卡）**不算重复**，但要把判断依据一并报告。
-3. **依赖侦察（插件 0.10.0 起；插件 0.10.1 起前置读面还受依赖总开关影响，见 4.11.0）**：\`taskboard_list\`（行内「·前置 …」标记）与 \`taskboard_get\`（详情「前置任务: …」行）读每张卡的依赖现状（前置卡 id / title / status / 已满足|等待中）：
+3. **依赖侦察（插件 0.10.0 起；插件 0.10.1 起前置读面还受依赖总开关影响，见 4.11.0）**：\`kanban_list\`（行内「·前置 …」标记）与 \`kanban_get\`（详情「前置任务: …」行）读每张卡的依赖现状（前置卡 id / title / status / 已满足|等待中）：
    - 目标卡若已有前置 → 拆表里不要重复设一条同义依赖；判断是复用既有前置还是新增。
    - 目标卡若**被别的卡依赖**（是别人的前置）→ 后续取消 / 归档 / 删除它会波及下游（4.11.5），侦察阶段就报告给用户。
    - 复用既有卡作前置时先确认**同项目**（\`workspaceId\` 一致）：跨项目传 \`blockedBy\` 会被插件直接拒（4.11.2；总开关关闭期间该校验跳过，见 4.11.0）。
-   - **总开关关闭时（插件 0.10.1 起）读面会整体消失**：\`taskboard_list\` 不再带「·前置 …」、\`taskboard_get\` 不再带「前置任务: …」行——这不代表卡上真的没有前置，先按第 0 节探测确认开关态，再下「无依赖」结论。
+   - **总开关关闭时（插件 0.10.1 起）读面会整体消失**：\`kanban_list\` 不再带「·前置 …」、\`kanban_get\` 不再带「前置任务: …」行——这不代表卡上真的没有前置，先按第 0 节探测确认开关态，再下「无依赖」结论。
 
 ## 3. 复杂度评估与任务拆分
 
@@ -120,14 +120,14 @@ export const SKILL_CONTENT = `\
 - \`description\`：「目标与成功标准 / 范围（做什么 + 明确不做什么）/ 实施要点（按子系统或步骤分组）/ 边界情况与已知风险」四段；交代背景与动机。多卡时开头加系列全景行。
 - \`checklist\`：每条**独立可勾验**（能给出证据的动作），≤30 条、每条 ≤200 字符；写「能看到什么输出 / 文件 / 状态」而不是「完成 xx」；只覆盖本卡功能点。
 - \`prompt\`：执行会话收到的补充指令，用下面 4.0 的四段模板。
-- **清单纪律（写进 prompt）**：prompt 必须写死执行阶段顺序——执行阶段任何操作前先更新官方任务清单：更新任务清单 → 执行动作 → 回写卡片清单。todo_write 管会话任务清单（本会话的工作分解），taskboard_checklist 管卡片验收清单（看板卡的 DoD 条目）。官方计划模式文案禁止规划期使用 todo_write；规划阶段仍以 exit_plan_mode 提交计划，不要用 todo_write 代替。
+- **清单纪律（写进 prompt）**：prompt 必须写死执行阶段顺序——执行阶段任何操作前先更新官方任务清单：更新任务清单 → 执行动作 → 回写卡片清单。todo_write 管会话任务清单（本会话的工作分解），kanban_checklist 管卡片验收清单（看板卡的 DoD 条目）。官方计划模式文案禁止规划期使用 todo_write；规划阶段仍以 exit_plan_mode 提交计划，不要用 todo_write 代替。
 
 ### 4.0 prompt 四段模板（所有卡通用，章节内只写增量）
 
-1. **先读后动**：开工先 \`taskboard_get\` 本卡并读全部评论（评论为最新需求）；再读相关 \`AGENTS.md\` / 文档 / 提案或评估文档的指定章节、API 口径唯一来源文档。
+1. **先读后动**：开工先 \`kanban_get\` 本卡并读全部评论（评论为最新需求）；再读相关 \`AGENTS.md\` / 文档 / 提案或评估文档的指定章节、API 口径唯一来源文档。
 2. **执行位置**：普通卡写「改动只落在本仓指定 checkout、不新建 worktree」；钉 worktree 的卡写死绝对路径 + 分支 + 禁触主 checkout（见 4.7 / 4.7.8）。
-3. **依赖与门禁**：前置卡 id（\`<id>\`）+ 需先完成哪几张卡的什么结论才可动工 + **解锁口径**（前置卡进入待验收 \`in_review\` 或已完成 \`done\` 后本卡才允许被认领；门禁可在看板设置被关闭，插件 0.10.1 起还要求依赖总开关开启才生效，两者任一关闭机器都不拦，顺序要靠本段文字兜底，机制见 4.11.0）+ **被拦截时的处置**（认领报 \`dependency_blocked\` 时不循环重试：先 \`taskboard_get\` 前置卡读状态与结论，再在评论 / 回报里说明「等前置卡 X 交付」，不得擅自开工）。机器门禁已设（\`blockedBy\`）时本段仍要写给人看的顺序说明；机器门禁只拦到 \`in_review\`，需要人工验收才动下游的，在这里写死纪律并提示用户（4.11）。
-4. **交接纪律**：自验命令 → \`taskboard_execution_report\` 提交报告 → 转 in_review；**fallback 写死**：报告报 forbidden / 无 execution 记录 / 接口不可用时，改用 \`comment_add\` 在评论里归档**同一份**报告（摘要 / 改动文件 / 自验输出 / 风险），不得因报告接口失败就卡住或跳过交接；需要用户提供信息或操作时用 \`taskboard_update\` 设 \`waitingForHuman=true\` + \`waitingReason\`（只写所需操作，不写凭据），解除后设回 \`false\`；**执行者不得自行移到 done**（done 是用户确认动作）。**Git 收尾与变更请求（条件式）**：宿主未启用官方 forge 变更请求能力时，执行会话按仓库常规 git 纪律收尾，不阻塞交接；已启用（插件页启用「变更请求与工作树」）时，执行会话完成改动后开 PR，并且**必须把 PR URL 写进 execution_report 与任务评论**——模型目前没有读取已绑定变更请求的工具，PR URL 不回写看板则验收链断点，验收人按回写的 PR diff 审查。
+3. **依赖与门禁**：前置卡 id（\`<id>\`）+ 需先完成哪几张卡的什么结论才可动工 + **解锁口径**（前置卡进入待验收 \`in_review\` 或已完成 \`done\` 后本卡才允许被认领；门禁可在看板设置被关闭，插件 0.10.1 起还要求依赖总开关开启才生效，两者任一关闭机器都不拦，顺序要靠本段文字兜底，机制见 4.11.0）+ **被拦截时的处置**（认领报 \`dependency_blocked\` 时不循环重试：先 \`kanban_get\` 前置卡读状态与结论，再在评论 / 回报里说明「等前置卡 X 交付」，不得擅自开工）。机器门禁已设（\`blockedBy\`）时本段仍要写给人看的顺序说明；机器门禁只拦到 \`in_review\`，需要人工验收才动下游的，在这里写死纪律并提示用户（4.11）。
+4. **交接纪律**：自验命令 → \`kanban_execution_report\` 提交报告 → 转 in_review；**fallback 写死**：报告报 forbidden / 无 execution 记录 / 接口不可用时，改用 \`comment_add\` 在评论里归档**同一份**报告（摘要 / 改动文件 / 自验输出 / 风险），不得因报告接口失败就卡住或跳过交接；需要用户提供信息或操作时用 \`kanban_update\` 设 \`waitingForHuman=true\` + \`waitingReason\`（只写所需操作，不写凭据），解除后设回 \`false\`；**执行者不得自行移到 done**（done 是用户确认动作）。**Git 收尾与变更请求（条件式）**：宿主未启用官方 forge 变更请求能力时，执行会话按仓库常规 git 纪律收尾，不阻塞交接；已启用（插件页启用「变更请求与工作树」）时，执行会话完成改动后开 PR，并且**必须把 PR URL 写进 execution_report 与任务评论**——模型目前没有读取已绑定变更请求的工具，PR URL 不回写看板则验收链断点，验收人按回写的 PR diff 审查。
 
 ## 4.5 治理类 / 重构类需求：建卡前事实调研（强制）
 
@@ -268,7 +268,7 @@ git grep -n "<关键字>" -- scripts .agents tools e2e .changeset
 - 每阶段 ≥1 张卡，总卡数 2~6；阶段 2 若可按平台或按命令批次自然分开，可拆成多张卡；>6 张需在拆分表里说明理由。
 - 系列前缀 \`<主题>系列 n/N：<祈使短句>\`，主题 2~10 字全组逐字一致，n/N 连续无跳号；每张卡 description 开头写「系列全景」行（本卡前置第几张、完成后解锁第几张；机器门禁见 \`blockedBy\`，总开关前提与口径见 4.11 / 4.11.0）。
 - 第 4 阶段（开放方向）**默认建为 \`backlog\`**（用户没授权排期就不进待认领序列），description 写明「backlog = 未授权执行，需用户明确批准后才能认领」，checklist 最后一项 = 「提交候选方向 / 提案给用户裁决（不自行排期、不实施）」。
-- 落卡后按 4.7.5 逐张补 prompt（四段模板）；提取型系列「执行位置纪律」写为「改动只落在本仓指定 checkout，不新建 worktree」；backlog 卡的 description 与 prompt 都写明「未授权执行，不得认领；用户批准后先 \`taskboard_update\` 移回 todo 再认领」。
+- 落卡后按 4.7.5 逐张补 prompt（四段模板）；提取型系列「执行位置纪律」写为「改动只落在本仓指定 checkout，不新建 worktree」；backlog 卡的 description 与 prompt 都写明「未授权执行，不得认领；用户批准后先 \`kanban_update\` 移回 todo 再认领」。
 
 ### 4.6.5 新插件卡的 checklist 必备面
 
@@ -300,7 +300,7 @@ git -C '<worktree 绝对路径>' status --porcelain=v1 | Measure-Object -Line | 
 
 ### 4.7.2 溯源：派生卡必须可回溯到原卡与具体差距
 
-- \`taskboard_get <原卡 id>\` → 读**全部评论** + 验收清单；**未勾选项就是差距来源**（原卡已 done 但清单未勾完 = 遗留验证 / 完善项）。
+- \`kanban_get <原卡 id>\` → 读**全部评论** + 验收清单；**未勾选项就是差距来源**（原卡已 done 但清单未勾完 = 遗留验证 / 完善项）。
 - 每张派生卡的 description 里写明派生来源：**原任务卡 id + 具体未勾选验收项（编号 / 标题）+ 引用的评论结论**。
 - 每条差距要落成**可验证的验收标准**（对应 checklist 里一条能勾验的证据：文件 / 命令 / 输出），不要写成「优化一下」。
 
@@ -321,22 +321,22 @@ git -C '<worktree 绝对路径>' status --porcelain=v1 | Measure-Object -Line | 
 | 只产出评估结论、不实施（路径评估、可行性调研） | \`backlog\` | description 写「backlog = 未授权执行，需用户明确批准后才能认领」；checklist 最后一项 = 「提交评估结论 / 提案给用户裁决（不自行排期、不实施）」 |
 | 后续扩展意向（更多平台、更多操作） | \`backlog\` | 同上；不排进执行序列，**不得**为它另建 todo 卡 |
 
-「仅评估」「意向」类事项**只能建 backlog**：todo 等于排进待认领序列 = 变相授权执行。backlog 卡的 **description 与 prompt 都要写明**「未授权执行，不得认领；用户批准后先 \`taskboard_update\` 移回 todo 再认领」。
+「仅评估」「意向」类事项**只能建 backlog**：todo 等于排进待认领序列 = 变相授权执行。backlog 卡的 **description 与 prompt 都要写明**「未授权执行，不得认领；用户批准后先 \`kanban_update\` 移回 todo 再认领」。
 
 ### 4.7.5 建卡后逐张 update 补 prompt（漏了就白建）
 
-\`taskboard_create\` 的 \`description\` 与 \`prompt\` 是两个字段。批量建卡时 prompt 常来不及写全，**建完必须逐张 \`taskboard_update\` 补 prompt，一张都不能漏**（description 是给人看的，prompt 才是执行入口）。正文用 4.0 四段模板，其中「执行位置」段按 4.7.1 钉绝对路径 + 分支、「依赖与门禁」段写依赖卡 id 与解锁条件（插件 0.10.0 起同项目真阻塞关系同时落 \`blockedBy\`；插件 0.10.1 起还要求依赖总开关开启才真正生效，见 4.11.0；并写明被 \`dependency_blocked\` 拦截时的处置，见 4.11）。
+\`kanban_create\` 的 \`description\` 与 \`prompt\` 是两个字段。批量建卡时 prompt 常来不及写全，**建完必须逐张 \`kanban_update\` 补 prompt，一张都不能漏**（description 是给人看的，prompt 才是执行入口）。正文用 4.0 四段模板，其中「执行位置」段按 4.7.1 钉绝对路径 + 分支、「依赖与门禁」段写依赖卡 id 与解锁条件（插件 0.10.0 起同项目真阻塞关系同时落 \`blockedBy\`；插件 0.10.1 起还要求依赖总开关开启才真正生效，见 4.11.0；并写明被 \`dependency_blocked\` 拦截时的处置，见 4.11）。
 
-补 prompt 的 update 带 \`ifVersion\`（新建卡直接用 create 返回的版本号；已推进的卡以 \`taskboard_get\` 当前版本为准）。用户说的是「给已建的卡补执行说明」→ 用 \`taskboard_update\` 逐张补，**不要新建卡**；每张先 \`taskboard_get\` 取当前 \`ifVersion\` 与全部评论。
+补 prompt 的 update 带 \`ifVersion\`（新建卡直接用 create 返回的版本号；已推进的卡以 \`kanban_get\` 当前版本为准）。用户说的是「给已建的卡补执行说明」→ 用 \`kanban_update\` 逐张补，**不要新建卡**；每张先 \`kanban_get\` 取当前 \`ifVersion\` 与全部评论。
 
 ### 4.7.6 外部环境卡：显式设 waitingForHuman
 
-需要 macOS / Android 真机 / 外部账号的卡，创建后立刻 \`taskboard_update\` 设 \`waitingForHuman=true\` + \`waitingReason\`（写所需操作，如「需 macOS 环境执行示例工程验证（VideoToolbox 硬解出画面 + WKWebView Worker/OffscreenCanvas/WebGL 兼容）；请提供 macOS 环境或安排人工执行」），环境就绪后再设回 \`false\`。留在 \`todo\` 不设等待标记 = 让人以为可以立刻开工，实际一开工就卡在环境上。
+需要 macOS / Android 真机 / 外部账号的卡，创建后立刻 \`kanban_update\` 设 \`waitingForHuman=true\` + \`waitingReason\`（写所需操作，如「需 macOS 环境执行示例工程验证（VideoToolbox 硬解出画面 + WKWebView Worker/OffscreenCanvas/WebGL 兼容）；请提供 macOS 环境或安排人工执行」），环境就绪后再设回 \`false\`。留在 \`todo\` 不设等待标记 = 让人以为可以立刻开工，实际一开工就卡在环境上。
 
 ### 4.7.7 同一张卡连续 update：version_conflict 只重试一次
 
 - 现象：先补 prompt（\`ifVersion=1\` → 卡推进到 v2），紧接着设 \`waitingForHuman\` 仍用 \`ifVersion=1\` → 报 \`version_conflict: stale version 1 (current 2); re-read the task and retry once\`。
-- 处理：重新 \`taskboard_get\` 取最新 \`ifVersion\`，**重试一次**；仍失败即如实报告错误原文，**不循环重试、不把失败当成功**。
+- 处理：重新 \`kanban_get\` 取最新 \`ifVersion\`，**重试一次**；仍失败即如实报告错误原文，**不循环重试、不把失败当成功**。
 - 预防：把「补 prompt」与「设 waitingForHuman」合并到一次 update（两个字段同传）；必须分两次时，第二次前重读卡取号。
 
 ### 4.7.8 系列卡共用 worktree：口径已收紧（看板增强系列 1/6 起）
@@ -367,9 +367,9 @@ git -C '<worktree 绝对路径>' status --porcelain=v1 | Measure-Object -Line | 
 
 适用：会话里刚与用户确认了一条设计契约 / 口径，用户要求「写进看板上那张 xx 卡」。这是**更新既有卡**，不新建重复卡。三步链：
 
-1. **\`taskboard_get <卡 id>\`**：先读状态 / 当前版本 / 描述 / 全部评论（评论是最新需求），取最新 \`ifVersion\`。
-2. **\`taskboard_update\`**：把定稿结论追加进 description 的「契约定稿」段，**并附现状证据**（\`文件路径:行号\`，如「\`ParamProvider.vue:26-28\` 仅 provide 三必填、可选 token 未收 props」）；不改写其他段落。
-3. **\`taskboard_checklist\`（\`action=add\`，\`ifVersion\` = 当前版本）**：追加一条镜像该定稿的可勾验验收项——只改描述不算落契约，验收清单必须能核对。
+1. **\`kanban_get <卡 id>\`**：先读状态 / 当前版本 / 描述 / 全部评论（评论是最新需求），取最新 \`ifVersion\`。
+2. **\`kanban_update\`**：把定稿结论追加进 description 的「契约定稿」段，**并附现状证据**（\`文件路径:行号\`，如「\`ParamProvider.vue:26-28\` 仅 provide 三必填、可选 token 未收 props」）；不改写其他段落。
+3. **\`kanban_checklist\`（\`action=add\`，\`ifVersion\` = 当前版本）**：追加一条镜像该定稿的可勾验验收项——只改描述不算落契约，验收清单必须能核对。
 
 汇报给出卡的新版本号与验收清单完成度；连续 update 撞 \`version_conflict\` 按 4.7.7 重读卡只重试一次。
 
@@ -381,7 +381,7 @@ git -C '<worktree 绝对路径>' status --porcelain=v1 | Measure-Object -Line | 
 
 **① 逐张读关联系列卡 → 判查重与关系（不代收尾）**
 
-- \`taskboard_get\` 逐张读**同一系列 / 同一插件链**的关联卡（重命名卡、抽象卡、提案卡等），读状态、版本、验收清单与全部评论。
+- \`kanban_get\` 逐张读**同一系列 / 同一插件链**的关联卡（重命名卡、抽象卡、提案卡等），读状态、版本、验收清单与全部评论。
 - **查重判定**：关联卡的候选清单 / 提案方向里**没有**本次方案 → 判**非重复**，并把依据写进卡与回报（「\`t-xxx\` 提案卡候选清单未包含 LiveKit，故本卡非重复」）；候选清单里**有**本次方案 → 按第 2 节查重口径报告用户并问「新建还是复用 / 更新现有卡」，不擅自建卡。
 - **状态异常不代收尾**：关联卡处于 \`in_review\` 但验收清单未勾完（未正常交接）→ **本卡不接管它的收尾**：不改它的状态、不补它的清单、不把它并入本卡范围，只在卡内写明「前置关系 + 交接状态待用户确认」。
 - **backlog 提案卡不是重复卡**：backlog = 未授权执行，只代表待裁决方向；**不得删除或改动既有卡**，本卡 description 要写明与它的关系（「本卡为该提案卡候选清单之外的新方向，二者并存」）。
@@ -402,10 +402,10 @@ git -C '<worktree 绝对路径>' status --porcelain=v1 | Measure-Object -Line | 
 
 ### 4.10.2 插件链排序与防漂移（新卡插进既有链时）
 
-- 用户要求「接在其它插件功能点后面 / 先把没做完的卡过一遍」时：落卡前用 \`taskboard_list\` + \`taskboard_get\` 枚举**该插件链上全部未完成卡**（含 \`in_review\` 未交接的），逐张给关系结论：**前置 gate**（基线 / 抽象类，必须先落地）/ **并列**（同链但互不阻塞）/ **无关**。
+- 用户要求「接在其它插件功能点后面 / 先把没做完的卡过一遍」时：落卡前用 \`kanban_list\` + \`kanban_get\` 枚举**该插件链上全部未完成卡**（含 \`in_review\` 未交接的），逐张给关系结论：**前置 gate**（基线 / 抽象类，必须先落地）/ **并列**（同链但互不阻塞）/ **无关**。
 - **跨插件卡不列为前置**：归属不同插件 / 不同代码面的卡（如 device-media 的 vod 会话 RST 卡 vs video-player 的新方案）→ 判**无关**：与本次改动不同插件代码面，不进本卡改动范围、不并入本卡、也不代为收尾，该卡维持独立处理；但仍**列入本链审查清单**（登记为独立处理项）。归属依据写清（落在哪个插件 / 哪些文件）。
 - **新卡排在链尾**：定位为「同链最后一张」，description 写明前置卡清单与「需哪些卡先落地」的顺序关系；其中**同项目且是真阻塞的前置**同时写入 \`blockedBy\`（4.11，总开关开启时生效，见 4.11.0），机器门禁只认 status、解锁口径见 4.11.3。
-- **防漂移锚点写进 prompt**：①以最新插件 / 已合入基线为准，不基于未合入 WIP 契约 ②执行前重读插件现状（读前置卡评论 + 重读相关源文件）③引用前置卡时写明卡 id 与该卡结论，而非复述可能过期的描述 ④依赖现状以 \`taskboard_get\` 的「前置任务: …」行为准，不复述可能已变化的卡状态。
+- **防漂移锚点写进 prompt**：①以最新插件 / 已合入基线为准，不基于未合入 WIP 契约 ②执行前重读插件现状（读前置卡评论 + 重读相关源文件）③引用前置卡时写明卡 id 与该卡结论，而非复述可能过期的描述 ④依赖现状以 \`kanban_get\` 的「前置任务: …」行为准，不复述可能已变化的卡状态。
 - 用户纠正范围（如「落在最新的 video-player 上」「某插件已在生产中不做大改」）→ 按用户口径改写范围与关系结论，并在卡内写明排除项（「device-media 在生产中，本卡不动其代码」）。
 
 ### 4.10.3 4.10 的卡内落法（合并进第 4 节字段纪律）
@@ -417,7 +417,7 @@ git -C '<worktree 绝对路径>' status --porcelain=v1 | Measure-Object -Line | 
 
 ## 4.11 任务依赖 / 前置任务（插件 0.10.0 起 \`blockedBy\`；0.10.1 起另有依赖总开关，见 4.11.0）
 
-适用：多卡之间存在真实先后依赖（真阻塞关系，判定表见第 3 节）。插件 0.10.0 起可用 \`blockedBy\` 把依赖变成**机器门禁**：依赖未满足时，下游卡不允许被认领 / 启动。插件 0.10.1 起新增看板设置总开关「启用任务依赖」（\`BoardSettings.dependenciesEnabled\`）——总开关关闭时 \`blockedBy\` 全部静默失效，先读 4.11.0 再动手。事实口径见插件源码 \`src/shared/dependencies.ts\`（\`dependenciesEnabled\` / \`validateDependencies\` / \`dependencyState\` / \`dependencyError\` / \`referencingTasks\` / \`assertNotReferenced\`；本仓 vendored 版把总开关缺省钉为开启，上游官方缺省关闭，见 4.11.0）、\`src/shared/protocol.ts\`（\`BoardSettings.dependenciesEnabled\` / \`BoardSettings.dependencyGates\` / \`normalizeBlockedBy\` / \`TaskRecord.blockedBy\`）、\`src/local/task-writer.ts\`（建卡 / 改卡入口的 \`dependenciesEnabled\` guard——本仓把上游放在 \`src/host/tools.ts\` 的校验下移到本地唯一写实现，语义等价）、\`src/host/tools.ts\`（\`taskboard_create\` / \`taskboard_update\` / \`taskboard_move\` / \`taskboard_delete\`）、\`src/host/execution.ts\`（执行门禁分支）。
+适用：多卡之间存在真实先后依赖（真阻塞关系，判定表见第 3 节）。插件 0.10.0 起可用 \`blockedBy\` 把依赖变成**机器门禁**：依赖未满足时，下游卡不允许被认领 / 启动。插件 0.10.1 起新增看板设置总开关「启用任务依赖」（\`BoardSettings.dependenciesEnabled\`）——总开关关闭时 \`blockedBy\` 全部静默失效，先读 4.11.0 再动手。事实口径见插件源码 \`src/shared/dependencies.ts\`（\`dependenciesEnabled\` / \`validateDependencies\` / \`dependencyState\` / \`dependencyError\` / \`referencingTasks\` / \`assertNotReferenced\`；本仓 vendored 版把总开关缺省钉为开启，上游官方缺省关闭，见 4.11.0）、\`src/shared/protocol.ts\`（\`BoardSettings.dependenciesEnabled\` / \`BoardSettings.dependencyGates\` / \`normalizeBlockedBy\` / \`TaskRecord.blockedBy\`）、\`src/local/task-writer.ts\`（建卡 / 改卡入口的 \`dependenciesEnabled\` guard——本仓把上游放在 \`src/host/tools.ts\` 的校验下移到本地唯一写实现，语义等价）、\`src/host/tools.ts\`（\`kanban_create\` / \`kanban_update\` / \`kanban_move\` / \`kanban_delete\`）、\`src/host/execution.ts\`（执行门禁分支）。
 
 **实测记录（0.10.0 桌面 profile，真建了两张卡跑通）**：下游卡带 \`blockedBy\` → 认领下游报 \`dependency_blocked: <title> (<id>, <status>)\`；前置卡进 \`in_review\` 后下游可认领，详情行由「等待中」变「已满足」；取消前置卡返回 \`affectedDependents\` 并提示「以下任务的依赖未满足，请调整依赖」；删除被引用的前置卡报 \`task is referenced by: …\`；先软删下游卡不解引用（见 4.11.5）。以上均为**总开关开启态**的表现；总开关关闭时的行为差异见 4.11.0，两态真机回归由上游同步系列 6/6 卡补测。
 
@@ -426,7 +426,7 @@ git -C '<worktree 绝对路径>' status --porcelain=v1 | Measure-Object -Line | 
 - **是什么**：看板设置里新增的「启用任务依赖」总开关。**上游官方缺省关闭**；**本仓 vendored 版有意把缺省钉为开启**（local-patches.json 第 16 条登记：依赖门禁是本仓看板工作法的机器底座，跟随上游缺省会让存量板门禁集体静默失效；代价是将来同步上游 0.10.2 时该行预期冲突）。用户随时可在看板设置显式关闭 / 开启。
 - **关闭时的行为（与开启态逐项对比）**：
   - 建卡 / 改卡传 \`blockedBy\` 会被**静默丢弃**：不报错、不写非法性校验（4.11.2 的边界检查也跳过），台账里不挂前置——传了等于没传。
-  - 板服务读面为空：\`dependencies()\` 返回 \`[]\`、\`dependencyBlock()\` 返回 \`undefined\`，\`taskboard_list\` 不带「·前置 …」、\`taskboard_get\` 不带「前置任务: …」行。
+  - 板服务读面为空：\`dependencies()\` 返回 \`[]\`、\`dependencyBlock()\` 返回 \`undefined\`，\`kanban_list\` 不带「·前置 …」、\`kanban_get\` 不带「前置任务: …」行。
   - 四类门禁（4.11.4）全部不拦截，等于依赖门禁整体停用；已写在台账里的 \`blockedBy\` 记录仍在（重新开启后恢复生效）。
   - 删除被引用的前置卡：\`assertNotReferenced\` 以总开关为前置条件，关闭期间不拦（先把关闭期间写下的悬空前置扫掉再开开关，见「已知缺口」类问题）。
 - **agent 判定规则**：总开关关闭 ⇒ 视同「无机器门禁」，走 4.11.6 的文字兜底；**不要**在关闭态传 \`blockedBy\` 后还声称「已挂门禁」。开关态探测方法见第 0 节「开关态探测」。
@@ -434,9 +434,9 @@ git -C '<worktree 绝对路径>' status --porcelain=v1 | Measure-Object -Line | 
 
 ### 4.11.1 参数与语义
 
-- \`taskboard_create\` 新增 \`blockedBy: string[]\`（同项目前置卡 id）；\`taskboard_update\` 新增 \`blockedBy\`（**替换**语义：传什么就是什么，追加必须传全量数组，清空传 \`[]\`）。
-- **\`taskboard_update\` 的工具描述文本里没有写 \`blockedBy\`**（只列了 title / description / prompt / urgency / blocked / waitingForHuman / waitingReason / permission）——靠本节记忆主动传，别指望工具描述提示。
-- \`create\` / \`update\` 的返回体走 \`summarize()\`，**不含** \`blockedBy\` 与 \`dependencies\`；要看依赖必须回读：\`taskboard_get\` 详情里出现「前置任务: <title> (<id>, <status>, 已满足|等待中)」行，\`taskboard_list\` 的紧凑行里出现「·前置 <title>(<id>,<status>,已满足|等待中)」标记；底层 JSON 另有 \`dependencies\` 数组（每项含 id / title / status / satisfied）。**总开关关闭时（0.10.1 起）这些读面整体消失**——「回读不到前置行」要先排除总开关关闭，不能直接下「依赖没挂上 / 卡本来无前置」的结论（探测方法见第 0 节）。
+- \`kanban_create\` 新增 \`blockedBy: string[]\`（同项目前置卡 id）；\`kanban_update\` 新增 \`blockedBy\`（**替换**语义：传什么就是什么，追加必须传全量数组，清空传 \`[]\`）。
+- **\`kanban_update\` 的工具描述文本里没有写 \`blockedBy\`**（只列了 title / description / prompt / urgency / blocked / waitingForHuman / waitingReason / permission）——靠本节记忆主动传，别指望工具描述提示。
+- \`create\` / \`update\` 的返回体走 \`summarize()\`，**不含** \`blockedBy\` 与 \`dependencies\`；要看依赖必须回读：\`kanban_get\` 详情里出现「前置任务: <title> (<id>, <status>, 已满足|等待中)」行，\`kanban_list\` 的紧凑行里出现「·前置 <title>(<id>,<status>,已满足|等待中)」标记；底层 JSON 另有 \`dependencies\` 数组（每项含 id / title / status / satisfied）。**总开关关闭时（0.10.1 起）这些读面整体消失**——「回读不到前置行」要先排除总开关关闭，不能直接下「依赖没挂上 / 卡本来无前置」的结论（探测方法见第 0 节）。
 
 ### 4.11.2 合法边界（非法直接报错，不要绕）
 
@@ -455,16 +455,16 @@ git -C '<worktree 绝对路径>' status --porcelain=v1 | Measure-Object -Line | 
 
 - **前置卡 status ∈ {\`in_review\`, \`done\`} 才算「已满足」**；\`todo\` / \`in_progress\` / \`backlog\` / \`canceled\` / \`archived\` 都是「等待中」。
 - 关键含义：前置卡交给用户验收（进 \`in_review\`）就解锁下游，**不等用户点完成**；要「验收后才动下游」只能靠 prompt 文字纪律（第 3 节门槛卡说明）。
-- 查询：\`taskboard_get <卡 id>\` 看「前置任务: …」行（每项含 title / id / status / 已满足|等待中）；\`taskboard_list\` 每条紧凑行带「·前置 …」标记；界面卡片显示「等待前置任务：…」，详情有「✓ 已就绪 / ⏳ 等待前置任务」与「被以下任务依赖」提示。
+- 查询：\`kanban_get <卡 id>\` 看「前置任务: …」行（每项含 title / id / status / 已满足|等待中）；\`kanban_list\` 每条紧凑行带「·前置 …」标记；界面卡片显示「等待前置任务：…」，详情有「✓ 已就绪 / ⏳ 等待前置任务」与「被以下任务依赖」提示。
 
 ### 4.11.4 四类门禁（看板设置 → 任务依赖门禁，缺省全开；前置条件是 4.11.0 的依赖总开关开启）
 
 | 门禁 | 拦什么 | 触发后的表现 |
 | --- | --- | --- |
-| \`agent\` | Agent 认领（todo → in_progress） | \`taskboard_move\` 报 \`invalid_input\` + \`dependency_blocked: <title> (<id>, <status>)\` |
+| \`agent\` | Agent 认领（todo → in_progress） | \`kanban_move\` 报 \`invalid_input\` + \`dependency_blocked: <title> (<id>, <status>)\` |
 | \`manual\` | 界面手动启动 | 界面点启动被拒 |
 | \`scheduled\` | 定时 / 周期启动 | 执行被跳过并记录原因；一次性任务需重新安排，周期任务保留后续调度 |
-| \`review\` | 验收反馈后续跑（in_review → in_progress） | \`taskboard_move\` 同样报 \`dependency_blocked\` |
+| \`review\` | 验收反馈后续跑（in_review → in_progress） | \`kanban_move\` 同样报 \`dependency_blocked\` |
 
 - 四类门禁先被 4.11.0 的总开关短路：总开关关闭 ⇒ 四类全部不拦，无论各项开关状态如何。
 - 门禁逐项可关（\`settings.dependencyGates\`），**关闭后依赖状态照常显示但不再拦截**；外部会话不受拦截，只显示依赖状态；依赖退回后阻止新的受限启动，不中断已在跑的任务。
@@ -472,18 +472,18 @@ git -C '<worktree 绝对路径>' status --porcelain=v1 | Measure-Object -Line | 
 
 ### 4.11.5 依赖维护（改 / 删 / 取消前置卡之前必看）
 
-- **取消 / 归档前置卡**：\`taskboard_move\` 到 \`canceled\` / \`archived\` 时返回 \`affectedDependents\`（依赖它的下游卡 id / title）。必须逐张处理：改指向替代前置、或把下游 \`blockedBy\` 置 \`[]\` 并在其 description / prompt 写明人工顺序——否则下游永远「等待中」，没人能认领。
-- **删除前置卡**：\`taskboard_delete\` 会做 \`assertNotReferenced\`，被引用时报 \`task is referenced by: <title> (<id>), ...\` 并拒绝删除。**正确顺序（实测）**：先用 \`taskboard_update\` 把下游卡的 \`blockedBy\` 改成别的卡 / 清空（**解引用**），**再**删前置卡。
+- **取消 / 归档前置卡**：\`kanban_move\` 到 \`canceled\` / \`archived\` 时返回 \`affectedDependents\`（依赖它的下游卡 id / title）。必须逐张处理：改指向替代前置、或把下游 \`blockedBy\` 置 \`[]\` 并在其 description / prompt 写明人工顺序——否则下游永远「等待中」，没人能认领。
+- **删除前置卡**：\`kanban_delete\` 会做 \`assertNotReferenced\`，被引用时报 \`task is referenced by: <title> (<id>), ...\` 并拒绝删除。**正确顺序（实测）**：先用 \`kanban_update\` 把下游卡的 \`blockedBy\` 改成别的卡 / 清空（**解引用**），**再**删前置卡。
 - **「先删下游卡」不解引用（实测）**：被标记删除（软删除、待 GUI 清除）的下游卡仍留在台账里算作引用（\`referencingTasks\` 不按 \`trashedAt\` 过滤），而且被标记删除后不能再 \`update\`（\`liveTaskAt\` 拒绝已删除卡）→ 前置卡从此删不掉，只能等用户在 GUI 清除回收站后再删。**要删前置卡就先解引用，不要先删下游。**
-- **改依赖**：\`taskboard_update\` 的 \`blockedBy\` 是替换，传全量数组；\`ifVersion\` 照 4.7.7 取最新号。
+- **改依赖**：\`kanban_update\` 的 \`blockedBy\` 是替换，传全量数组；\`ifVersion\` 照 4.7.7 取最新号。
 - **周期任务**：后继卡自动继承 \`blockedBy\`；JSON 导入导出保留 \`blockedBy\`。
 
 ### 4.11.6 降级（插件 < 0.10.0，或插件 ≥ 0.10.1 但依赖总开关被关闭）
 
 两种情形都判「本环境无机器门禁」，处置一致：
 
-1. **插件 0.9.x**：\`taskboard_create\` / \`taskboard_update\` 的**工具 schema 里没有 \`blockedBy\` 参数** ⇒ 插件是 0.9.x：不要传 \`blockedBy\`（工具 schema 拒绝未知参数）。
-2. **插件 ≥ 0.10.1 但总开关关闭**：schema 里 \`blockedBy\` 参数还在，但按第 0 节探测确认总开关关闭（写后回读无前置行）——此时传 \`blockedBy\` 会被静默丢弃（4.11.0），同样不要传；若误传过，用 \`taskboard_update\` 传 \`blockedBy: []\` 清掉残留（回读确认）。
+1. **插件 0.9.x**：\`kanban_create\` / \`kanban_update\` 的**工具 schema 里没有 \`blockedBy\` 参数** ⇒ 插件是 0.9.x：不要传 \`blockedBy\`（工具 schema 拒绝未知参数）。
+2. **插件 ≥ 0.10.1 但总开关关闭**：schema 里 \`blockedBy\` 参数还在，但按第 0 节探测确认总开关关闭（写后回读无前置行）——此时传 \`blockedBy\` 会被静默丢弃（4.11.0），同样不要传；若误传过，用 \`kanban_update\` 传 \`blockedBy: []\` 清掉残留（回读确认）。
 
 共同处置：在 description「系列全景」与 prompt「依赖与门禁」段写死卡 id + 解锁条件，并在回报里说明「本环境无机器门禁（版本不支持 / 总开关关闭），顺序靠卡内文字保障」。
 
@@ -495,25 +495,25 @@ git -C '<worktree 绝对路径>' status --porcelain=v1 | Measure-Object -Line | 
 - **普通模式** → 用 \`ask_user_question\` 展示拆分表与卡片摘要（同上字段）供确认。
 - 确认材料**必须带上对应调研结论**，不能只复述用户原话：治理类带 4.5（引用清单与分类、体积、不可逆项处置建议）；提取型带 4.6（盘点结论与拆分表、功能面清单、命名三件套、源插件边界）；派生类带 4.7（派生来源表与执行路径：原卡 id + 未勾选项清单 + worktree 绝对路径 + 分支 + status 分流 + 外部环境等待点）；**新功能方案卡带 4.10（关联卡关系结论表、查重依据、抽象契约比对结论、外部核验事实）**。
 - 用户要求改动 → 回到第 3~4 节修订后**再次**确认，不要缝补式追加。
-- 用户驳回计划稿 / 已落卡片的表述 → **按用户措辞改写，不新建重复卡**：卡已落板用 \`taskboard_update\` 改写（先 \`taskboard_get\` 取最新 \`ifVersion\`，撞 \`version_conflict\` 按 4.7.7 只重试一次）；尚未落板则改写计划稿再次确认。改写只替换表述口径，**原调研结论与证据（数字 / \`文件:行号\`）全部保留**，仍遵守第 4 节字段纪律（祈使式 title、四段式 description、可勾验 checklist），不得把用户原话直接粘成 description。
+- 用户驳回计划稿 / 已落卡片的表述 → **按用户措辞改写，不新建重复卡**：卡已落板用 \`kanban_update\` 改写（先 \`kanban_get\` 取最新 \`ifVersion\`，撞 \`version_conflict\` 按 4.7.7 只重试一次）；尚未落板则改写计划稿再次确认。改写只替换表述口径，**原调研结论与证据（数字 / \`文件:行号\`）全部保留**，仍遵守第 4 节字段纪律（祈使式 title、四段式 description、可勾验 checklist），不得把用户原话直接粘成 description。
 
-## 6. 落卡（taskboard_create）
+## 6. 落卡（kanban_create）
 
 - \`status\` 默认 \`todo\`；用户明确「先别排」才用 \`backlog\`（backlog = 未授权执行）。**派生 / 审查结论类卡片按 4.7.4 分流**：仅评估或后续扩展意向 → \`backlog\`（并在卡内写明「未授权执行 / 需用户批准后才能认领」）。
 - \`urgency\` 默认 \`normal\`；用户催促才 \`urgent\`。
 - \`permission\` / \`model\` / \`execution\`（定时）/ \`presetId\` 一律**省略**，跟随看板默认；model 与定时配置属创建者 / 用户所有，不得代设。\`isolation\` 同样一律**省略**——看板增强系列 1/6 起写手层恒 worktree（省略 / 显式 \`"worktree"\` 都按 worktree 生效，显式 \`"none"\` 被强制改回并在结果注明「已强制 worktree 隔离」），不存在其他可传档位；系列共用 worktree 见 4.7.8（prompt 钉路径，不经建卡参数）。
 - **worktree 隔离语义（说明性事实）**：所有新建卡恒为 worktree 隔离（看板增强系列 1/6 起），**按卡 + 按每次执行**开全新 worktree；分支名按看板「分支命名」规则生成（默认 \`task/<标题>+<taskId>\`）；同系列各卡 taskId 不同，即使标题前缀逐字一致也各得独立 worktree 与分支（同一张卡重跑同样开新 worktree，不复用上一次）。看板没有「系列共享」档；用户明确要共用时按 4.7.8（首卡建共享检出 + prompt 钉绝对路径），不得写成默认建卡口径。
 - 多卡按**拓扑序**逐张创建：前置卡先建、拿到 id 后再建下游，下游创建时把真阻塞的前置卡 id 传给 \`blockedBy\`（插件 0.10.0 起，见 4.11；总开关开启时生效，关闭时传了会被静默丢弃——建完必须回读确认，见 4.11.0）。\`blockedBy\` 是**显式建卡参数**，与被省略的 \`model\` / \`execution\` / \`permission\` / \`presetId\` / \`isolation\` 不同——真阻塞关系必须落到 \`blockedBy\`，不能只在文字里写顺序；文字仍要双写（description 系列全景行 + prompt「依赖与门禁」段）。
-- 创建完成后自查：全组 title 前缀与「n/N」编号逐字一致、编号连续无跳号；**逐张 \`taskboard_get\` 核对 \`blockedBy\` 与「前置任务: …」行**（\`taskboard_create\` 返回体不含依赖信息，只能回读确认）。
-- **派生类卡片建完必须逐张 \`taskboard_update\` 补 prompt**（4.7.5），并给需外部环境的卡设 \`waitingForHuman=true\` + \`waitingReason\`（4.7.6）；同一批卡共享同一执行目录与分支（4.7.1）。
+- 创建完成后自查：全组 title 前缀与「n/N」编号逐字一致、编号连续无跳号；**逐张 \`kanban_get\` 核对 \`blockedBy\` 与「前置任务: …」行**（\`kanban_create\` 返回体不含依赖信息，只能回读确认）。
+- **派生类卡片建完必须逐张 \`kanban_update\` 补 prompt**（4.7.5），并给需外部环境的卡设 \`waitingForHuman=true\` + \`waitingReason\`（4.7.6）；同一批卡共享同一执行目录与分支（4.7.1）。
 - 建卡 ≠ 授权执行：创建完成后告知用户任务进入 todo 待认领，不自动开始执行。
-- **清单纪律（落卡时写进 prompt）**：prompt 必须写死执行阶段顺序——执行阶段任何操作前先更新官方任务清单：更新任务清单 → 执行动作 → 回写卡片清单。todo_write 管会话任务清单（本会话的工作分解），taskboard_checklist 管卡片验收清单（看板卡的 DoD 条目）。官方计划模式文案禁止规划期使用 todo_write；规划阶段仍以 exit_plan_mode 提交计划，不要用 todo_write 代替。
+- **清单纪律（落卡时写进 prompt）**：prompt 必须写死执行阶段顺序——执行阶段任何操作前先更新官方任务清单：更新任务清单 → 执行动作 → 回写卡片清单。todo_write 管会话任务清单（本会话的工作分解），kanban_checklist 管卡片验收清单（看板卡的 DoD 条目）。官方计划模式文案禁止规划期使用 todo_write；规划阶段仍以 exit_plan_mode 提交计划，不要用 todo_write 代替。
 
 ## 7. 回报
 
 - 创建成功：回报卡片 id、title、urgency、所在项目（workspaceId）；多卡时**用表格逐张列出卡 id / 状态 / 标题**，并提示整组验收。提示在 DSH Web GUI（\`env:DSH_WEB_URL\`）看板查看。
-- **依赖链（有多卡依赖时必报）**：用表格列出每张下游卡的前置卡 id / title、前置当前 status、依赖是否已满足（回读 \`taskboard_get\` 的「前置任务: …」行或 \`taskboard_list\` 的「·前置 …」标记，已满足 / 等待中）；并声明**双保**——机器门禁（\`blockedBy\` + 看板设置里的门禁开关与依赖总开关，均可被关闭，见 4.11.0 / 4.11.4）与卡内文字纪律（description / prompt 的顺序说明）并存，机器只拦到前置卡进入 \`in_review\`。若被 \`dependency_blocked\` 拦下、被取消前置卡导致 \`affectedDependents\`、或本环境无机器门禁（插件 < 0.10.0，或 ≥ 0.10.1 但总开关关闭），都要在回报里写明现状与处置。
-- **落卡后做一次回读自查**：\`taskboard_list\`（按项目过滤，需要时按 \`status=todo\` / \`backlog\` 分别拉）重新拉一遍整组卡，核对 ①title 前缀逐字一致 ②n/N 编号连续无跳号 ③status 分布符合授权分流（todo / backlog / waitingForHuman）④每张卡 prompt 非空 ⑤有依赖的卡 \`blockedBy\` 与「前置任务: …」行与拆分表一致；回报里说明核对了哪几项。
+- **依赖链（有多卡依赖时必报）**：用表格列出每张下游卡的前置卡 id / title、前置当前 status、依赖是否已满足（回读 \`kanban_get\` 的「前置任务: …」行或 \`kanban_list\` 的「·前置 …」标记，已满足 / 等待中）；并声明**双保**——机器门禁（\`blockedBy\` + 看板设置里的门禁开关与依赖总开关，均可被关闭，见 4.11.0 / 4.11.4）与卡内文字纪律（description / prompt 的顺序说明）并存，机器只拦到前置卡进入 \`in_review\`。若被 \`dependency_blocked\` 拦下、被取消前置卡导致 \`affectedDependents\`、或本环境无机器门禁（插件 < 0.10.0，或 ≥ 0.10.1 但总开关关闭），都要在回报里写明现状与处置。
+- **落卡后做一次回读自查**：\`kanban_list\`（按项目过滤，需要时按 \`status=todo\` / \`backlog\` 分别拉）重新拉一遍整组卡，核对 ①title 前缀逐字一致 ②n/N 编号连续无跳号 ③status 分布符合授权分流（todo / backlog / waitingForHuman）④每张卡 prompt 非空 ⑤有依赖的卡 \`blockedBy\` 与「前置任务: …」行与拆分表一致；回报里说明核对了哪几项。
 - 治理类额外回报：调研覆盖范围与关键数字（tracked / ignored 计数、体积，或 4.5.5 的条目总数 / 分组数 / 精确重复组数）、被列为「明确不改」的引用类别、需用户裁决的不可逆项 / 非重复候选清单。
 - 功能卡（4.8）额外回报：平台可达性判定结论与关键证据路径（\`文件:行号\`），执行者不必重新调研。
 - 提取 / 拆分型额外回报：功能面盘点规模（命令数、平台数、强耦合项数）、命名三件套（crate / npm / tagPrefix）、源插件边界是否保持不动、以及「后续扩展」阶段仍开放的候选取向（且这些意向卡为 backlog、未排期）。
@@ -534,7 +534,7 @@ git -C '<worktree 绝对路径>' status --porcelain=v1 | Measure-Object -Line | 
 - **治理对象是非仓库数据工件却套 git 四步**：\`git ls-files\` / \`git status\` 对收藏夹导出 HTML / CSV 无意义；改走 4.5.5 文件级取证（大小 / 修改时间 / 行数 / 结构解析计数）。
 - **清单勾选会推进卡版本**：并发用同一个 \`ifVersion\` 勾选会撞 \`version_conflict: stale version 1 (current 2)\`；逐条串行、每条前重读卡。
 - **不可逆删除、改 .gitignore、动 lockfile 都要用户确认**，不得在「建卡」阶段替用户拍板。
-- **计划被驳回后另建新卡**：用户驳回的是表述口径，不是调研结论——按其措辞改写既有卡（\`taskboard_update\` + 最新 \`ifVersion\`）或计划稿，保留原事实与证据；另建新卡会让看板出现同目标双卡。
+- **计划被驳回后另建新卡**：用户驳回的是表述口径，不是调研结论——按其措辞改写既有卡（\`kanban_update\` + 最新 \`ifVersion\`）或计划稿，保留原事实与证据；另建新卡会让看板出现同目标双卡。
 - **功能卡跳过平台可达性调研**：「Tauri 不行就走原生」不是二选一拍脑袋——不查平台门控与路径映射就建卡，执行者只能瞎猜；按 4.8 把判定结论 + \`文件:行号\` 证据写进卡。
 - **依赖源码按版本号猜 rev**：\`~/.cargo/git/checkouts\` 下多个 rev 可同为同一版本号，取错 rev 结论全错；从消费方 \`Cargo.lock\` 的 \`source = "…#<rev>"\` 取精确 rev 再读源码。
 - **给建卡传 \`isolation\` 参数**：看板增强系列 1/6 起写手层恒 worktree，\`isolation\` 一律省略；显式传 \`"none"\` 会被强制改回 worktree 并注明——「传 none 做共享 worktree」的旧方案已失效，系列共用按 4.7.8 用 prompt 钉绝对路径实现；用户显式改隔离口径时按 4.7.9 执行。
@@ -545,7 +545,7 @@ git -C '<worktree 绝对路径>' status --porcelain=v1 | Measure-Object -Line | 
 - **抽走后打断原插件调用方**：源插件删除实现、或改掉既有命令签名会让调用方编译失败 → checklist 必含「原插件保持不动、不破坏既有调用方」条目；必须删源实现时单列破坏性变更卡交用户确认。
 - **派生卡不钉执行目录 = 在错的 checkout 上干活**：目标能力可能只存在于 feat 分支的独立 worktree，主 checkout 里根本没有该目录；每张卡的 description 与 prompt 都要写死 worktree 绝对路径 + 分支名，同批卡共享同一执行路径。
 - **派生卡不写来源 = 差距无法核验**：只写「优化一下」执行者无从下手；必须写明原任务卡 id + 具体未勾选验收项 / 评论结论，并把每条差距落成可勾验的验收标准。
-- **建完卡忘了补 prompt**：批量建卡时 prompt 常漏写，description 是给人看的、prompt 才是执行入口 → 落卡后逐张 \`taskboard_update\` 补 prompt（先读后动 + 执行位置 + 依赖卡 id + 交接纪律），一张都不能漏。
+- **建完卡忘了补 prompt**：批量建卡时 prompt 常漏写，description 是给人看的、prompt 才是执行入口 → 落卡后逐张 \`kanban_update\` 补 prompt（先读后动 + 执行位置 + 依赖卡 id + 交接纪律），一张都不能漏。
 - **同一张卡连续 update 沿用旧 ifVersion**：补 prompt 后版本已推进，紧接着的更新报 \`version_conflict: stale version 1 (current 2)\` → 重读卡取新 \`ifVersion\` 重试**一次**，不循环重试；最好把两个字段合并成一次 update。
 - **外部环境卡留在 todo**：看着可开工、实际没设备 / 没账号 → 显式 \`waitingForHuman=true\` + \`waitingReason\`（只写所需操作，不写凭据），环境就绪再设回 false。
 - **仅评估 / 扩展意向卡建成 todo = 变相授权执行**：这类卡只能是 \`backlog\`，并在卡内写明「未授权执行 / 需用户批准后才能认领」、checklist 末项为提交提案给用户裁决；不得为意向另建 todo 卡，也不得把它排进执行序列。
@@ -557,15 +557,15 @@ git -C '<worktree 绝对路径>' status --porcelain=v1 | Measure-Object -Line | 
 - **代收尾别人没交接的卡**：\`in_review\` 但清单未勾完的关联卡，其收尾是用户的动作；本卡只写明前置关系，不改它的状态或清单。
 - **只写文字顺序、不落 \`blockedBy\`**：多卡存在真阻塞关系、且第 0 节两层探测都通过（schema 有参数 + 总开关开启）时，却只在 description 写「先做 X 再做 Y」——执行者看不到机器门禁，下游可能被提前认领做废；插件 0.10.0 起真阻塞必须落 \`blockedBy\`（4.11）。注意前提：探测判不可用时落文字顺序是**正确**行为，不算这条坑。
 - **以为前置卡 \`done\` 才解锁**：实际口径是前置卡进入 \`in_review\`（待验收）即解锁；要「用户验收后才动下游」，机器拦不住，只能在下游 prompt 写死人读纪律。
-- **\`taskboard_update\` 的 \`blockedBy\` 是替换不是追加**：只想再加一个前置却只传了那个 id，原有前置会被整个冲掉；传全量数组，清空传 \`[]\`。
+- **\`kanban_update\` 的 \`blockedBy\` 是替换不是追加**：只想再加一个前置却只传了那个 id，原有前置会被整个冲掉；传全量数组，清空传 \`[]\`。
 - **跨项目传 \`blockedBy\` 被拒**：报 \`dependency must belong to the same project: <id>\`；跨项目 / 跨插件前置只写文字顺序 + 引用卡 id，不设机器门禁（总开关关闭期间该校验跳过，见 4.11.0——此时跨项目前置会被静默写入，更要只写文字顺序）。
-- **删掉被引用的前置卡被拒**：报 \`task is referenced by: <title> (<id>), ...\`；先 \`taskboard_update\` 改 / 清空下游 \`blockedBy\` 解引用，再删前置卡，不硬删。
+- **删掉被引用的前置卡被拒**：报 \`task is referenced by: <title> (<id>), ...\`；先 \`kanban_update\` 改 / 清空下游 \`blockedBy\` 解引用，再删前置卡，不硬删。
 - **先删下游卡再删前置卡 = 前置卡再也删不掉**：软删除（标记删除、待 GUI 清除）的下游卡仍算引用，且已删除卡不能再 \`update\` 解引用 → 前置卡只能等用户在 GUI 清除回收站后再删；正确姿势是「先解引用、再删前置卡」。
 - **取消 / 归档前置卡不看 \`affectedDependents\`**：下游卡永远「等待中」无人能认领；移动后必须读返回的 \`affectedDependents\`，逐张改指向或清空依赖并补文字顺序。
 - **把 \`blockedBy\` 当唯一保障**：四类门禁（Agent 认领 / 界面手动启动 / 定时和周期启动 / 验收反馈后续跑）都可在看板设置逐项关闭，插件 0.10.1 起还有依赖总开关一票关停全部门禁（4.11.0），外部会话更是只显示不拦截 → 顺序必须文字 + 机器双写。
 - **总开关关闭时传 \`blockedBy\` 还当挂上了**（0.10.1 假阳性）：schema 里参数还在，传了不报错，但会被静默丢弃、读面也消失（4.11.0）——没做第 0 节的开关态探测就传参 + 不回读确认，门禁是空的还以为拦得住；判关闭就走 4.11.6 文字兜底，误传过的用 \`blockedBy: []\` 清残留。
 - **默认给每张卡写「必须开 PR」**：官方 forge「变更请求与工作树」是可选增强，未启用的宿主没有 PR 面板，把开 PR 写成硬要求会把执行会话带进死胡同——只有确认宿主启用 forge 时才在 prompt 交接纪律里写「执行会话开 PR + PR URL 回写 execution_report 与任务评论」，未启用就写「按仓库常规 git 纪律收尾」。
-- **执行阶段不先更新任务清单就动手**：执行阶段任何操作前先更新官方任务清单：更新任务清单 → 执行动作 → 回写卡片清单。todo_write 管会话任务清单（本会话的工作分解），taskboard_checklist 管卡片验收清单（看板卡的 DoD 条目）。官方计划模式文案禁止规划期使用 todo_write；规划阶段仍以 exit_plan_mode 提交计划，不要用 todo_write 代替。两者分工不同、不能互相顶替——会话清单与卡片清单各管一头，勾卡片清单时别拿会话清单冒充。
+- **执行阶段不先更新任务清单就动手**：执行阶段任何操作前先更新官方任务清单：更新任务清单 → 执行动作 → 回写卡片清单。todo_write 管会话任务清单（本会话的工作分解），kanban_checklist 管卡片验收清单（看板卡的 DoD 条目）。官方计划模式文案禁止规划期使用 todo_write；规划阶段仍以 exit_plan_mode 提交计划，不要用 todo_write 代替。两者分工不同、不能互相顶替——会话清单与卡片清单各管一头，勾卡片清单时别拿会话清单冒充。
 
 ## Verification（建卡前自检）
 
@@ -582,16 +582,16 @@ git -C '<worktree 绝对路径>' status --porcelain=v1 | Measure-Object -Line | 
 11. prompt 通用（4.0）：含四要素（先读后动 / 执行位置 / 依赖与门禁 / 交接纪律），交接纪律含 \`execution_report\` 失败时改用 \`comment_add\` 归档同一份报告的 fallback、不得自行标 done、需要人工时 \`waitingForHuman\` + \`waitingReason\`，以及条件式 Git 收尾口径（未启用官方 forge 按仓库常规 git 纪律、不阻塞；已启用时执行会话开 PR 并把 PR URL 回写 execution_report 与任务评论，验收人按 PR diff 审查）。
 12. 查重与确认：已查看板是否存在重复 / 相似 todo（第 2 节）；落卡前已让用户看到成品并点头（plan mode 走 \`exit_plan_mode\`，普通模式走 \`ask_user_question\`），确认材料带对应调研结论。
 13. 版本纪律：撞 \`version_conflict\` 时重读卡取新 \`ifVersion\` 并只重试一次成功（或如实报告失败），未循环重试、未把失败当成功；批量建卡后逐张 update 用 create 返回的版本号、不盲用旧号。
-14. 落卡后做过一次 \`taskboard_list\` 回读自查，并说明核对了前缀一致 / 编号连续 / status 分流 / prompt 非空；回报用表格逐张列出卡 id / 状态 / 标题，并声明 done 需用户确认。
+14. 落卡后做过一次 \`kanban_list\` 回读自查，并说明核对了前缀一致 / 编号连续 / status 分流 / prompt 非空；回报用表格逐张列出卡 id / 状态 / 标题，并声明 done 需用户确认。
 15. 建卡参数未传 \`isolation\`（看板增强系列 1/6 起恒 worktree：省略即生效，显式 \`"none"\` 会被强制改回并注明）；需要共享 worktree 的系列按 4.7.8 在 prompt 钉 worktree 绝对路径 + 分支；未代设 \`model\` / \`execution\` / \`permission\` / \`presetId\`。
-16. 依赖落实（4.11）：拆分表「前置（blockedBy）」列已填（前置卡 id + 解锁口径，不设门禁的注明仅文字顺序及原因）；按拓扑序建卡并把真阻塞前置传进 \`blockedBy\`；逐张 \`taskboard_get\` 回读确认 \`blockedBy\` 与「前置任务: …」行与拆分表一致；未跨项目、未自引用、未成环、未重复；第 0 节两层探测已做且结论与处置一致（判不可用即走文字兜底，未在关闭态盲传 \`blockedBy\`）。
-17. 门禁口径与用户告知：已在卡内写明解锁口径（前置卡进入 \`in_review\` / \`done\` 即解锁，不等用户点完成）与「门禁可在看板设置关闭、外部会话不受拦截；插件 0.10.1 起依赖总开关一票关停全部门禁」；被 \`dependency_blocked\` 拦截时不循环重试，先 \`taskboard_get\` 前置卡再回报。
-18. 依赖维护与降级：取消 / 归档 / 删除前置卡前已读 \`affectedDependents\` 与引用关系并逐张处置；被引用卡不硬删，且删除前置卡前先 \`taskboard_update\` 解引用下游 \`blockedBy\`（不靠「先删下游卡」）；插件 < 0.10.0（工具 schema 无 \`blockedBy\` 参数）或 ≥ 0.10.1 但总开关关闭（探测判不可用）时未把 \`blockedBy\` 当已生效，改走 4.11.6 文字兜底并在回报里说明。
-19. 清单纪律：prompt 已写死执行阶段顺序——执行阶段任何操作前先更新官方任务清单：更新任务清单 → 执行动作 → 回写卡片清单。todo_write 管会话任务清单（本会话的工作分解），taskboard_checklist 管卡片验收清单（看板卡的 DoD 条目）。官方计划模式文案禁止规划期使用 todo_write；规划阶段仍以 exit_plan_mode 提交计划，不要用 todo_write 代替。
+16. 依赖落实（4.11）：拆分表「前置（blockedBy）」列已填（前置卡 id + 解锁口径，不设门禁的注明仅文字顺序及原因）；按拓扑序建卡并把真阻塞前置传进 \`blockedBy\`；逐张 \`kanban_get\` 回读确认 \`blockedBy\` 与「前置任务: …」行与拆分表一致；未跨项目、未自引用、未成环、未重复；第 0 节两层探测已做且结论与处置一致（判不可用即走文字兜底，未在关闭态盲传 \`blockedBy\`）。
+17. 门禁口径与用户告知：已在卡内写明解锁口径（前置卡进入 \`in_review\` / \`done\` 即解锁，不等用户点完成）与「门禁可在看板设置关闭、外部会话不受拦截；插件 0.10.1 起依赖总开关一票关停全部门禁」；被 \`dependency_blocked\` 拦截时不循环重试，先 \`kanban_get\` 前置卡再回报。
+18. 依赖维护与降级：取消 / 归档 / 删除前置卡前已读 \`affectedDependents\` 与引用关系并逐张处置；被引用卡不硬删，且删除前置卡前先 \`kanban_update\` 解引用下游 \`blockedBy\`（不靠「先删下游卡」）；插件 < 0.10.0（工具 schema 无 \`blockedBy\` 参数）或 ≥ 0.10.1 但总开关关闭（探测判不可用）时未把 \`blockedBy\` 当已生效，改走 4.11.6 文字兜底并在回报里说明。
+19. 清单纪律：prompt 已写死执行阶段顺序——执行阶段任何操作前先更新官方任务清单：更新任务清单 → 执行动作 → 回写卡片清单。todo_write 管会话任务清单（本会话的工作分解），kanban_checklist 管卡片验收清单（看板卡的 DoD 条目）。官方计划模式文案禁止规划期使用 todo_write；规划阶段仍以 exit_plan_mode 提交计划，不要用 todo_write 代替。
 
 ## 硬约束汇总
 
-1. 无 \`taskboard_*\` 工具 → 静默不适用（适用性由会话工具清单判定，与用户级 skill 目录隔离无关）。
+1. 无 \`kanban_*\` 工具 → 静默不适用（适用性由会话工具清单判定，与用户级 skill 目录隔离无关）。
 2. 绝不猜测 workspaceId。
 3. 绝不跳过用户确认直接建卡。
 4. 绝不代设 model / execution（定时）/ permission / presetId 配置。
@@ -604,10 +604,10 @@ git -C '<worktree 绝对路径>' status --porcelain=v1 | Measure-Object -Line | 
 11. prompt 必须写死执行报告的 fallback：\`execution_report\` 报 forbidden / 无 execution 记录时改用 \`comment_add\` 归档同一份报告，不得卡在交接这一步。
 12. 派生 / 审查结论派生卡必须钉住执行 worktree（绝对路径 + 分支）、溯源到原卡 id 与具体未勾选项，同批卡共享同一执行路径，不得默认在主 checkout 执行。
 13. 状态按授权分流：仅评估 / 后续扩展意向 → \`backlog\` + 「未授权执行 / 需用户批准后才能认领」（不建对应 todo 卡）；需外部环境 → \`waitingForHuman=true\` + \`waitingReason\`；建卡 ≠ 授权执行。
-14. 批量建卡后必须逐张 \`taskboard_update\` 补 prompt；同一卡连续 update 遇 \`version_conflict\` → 重读卡取新 \`ifVersion\` 重试一次，不循环重试、不把失败当成功。
+14. 批量建卡后必须逐张 \`kanban_update\` 补 prompt；同一卡连续 update 遇 \`version_conflict\` → 重读卡取新 \`ifVersion\` 重试一次，不循环重试、不把失败当成功。
 15. 建卡 \`isolation\` 一律省略（看板增强系列 1/6 起写手层恒 worktree，显式 \`"none"\` 被强制改回并注明）；系列卡共享 worktree / 分支只能按 4.7.8 在用户明确要求时由首卡建共享检出 + prompt 钉绝对路径与分支，不得作为默认口径；用户显式改隔离口径时按 4.7.9 执行。
 16. 真阻塞依赖必须落 \`blockedBy\`（插件 0.10.0 起，且依赖总开关开启时才生效，见 4.11.0）+ 文字双写：按拓扑序建卡，下游创建时传前置卡 id 并回读确认；跨项目 / 跨插件前置只写文字顺序；\`blockedBy\` 追加要传全量数组（替换语义）；总开关关闭时不盲传、误传过就清残留。
 17. 门禁只到 \`in_review\`、且门禁可关：不得声称「有 \`blockedBy\` 就一定拦得住」——四类门禁可在看板设置逐项关闭、插件 0.10.1 起依赖总开关一票关停全部门禁、外部会话不受拦截，顺序纪律必须写进 description / prompt 并在回报里告知用户。
 18. 动前置卡前先看 \`affectedDependents\` 与引用关系：不硬删被引用卡（\`task is referenced by: …\`），取消 / 归档前置卡后逐张处置下游依赖，避免下游永远「等待中」。
 19. 官方 forge 变更请求是条件式增强：prompt 的 Git 收尾口径必须写成「未启用按仓库常规 git 纪律、已启用才开 PR 并把 PR URL 回写 execution_report 与任务评论」，不得把启用 forge 写成建卡或执行的前提。
-20. 执行阶段任何操作前先更新官方任务清单：更新任务清单 → 执行动作 → 回写卡片清单。todo_write 管会话任务清单（本会话的工作分解），taskboard_checklist 管卡片验收清单（看板卡的 DoD 条目）。官方计划模式文案禁止规划期使用 todo_write；规划阶段仍以 exit_plan_mode 提交计划，不要用 todo_write 代替。`;
+20. 执行阶段任何操作前先更新官方任务清单：更新任务清单 → 执行动作 → 回写卡片清单。todo_write 管会话任务清单（本会话的工作分解），kanban_checklist 管卡片验收清单（看板卡的 DoD 条目）。官方计划模式文案禁止规划期使用 todo_write；规划阶段仍以 exit_plan_mode 提交计划，不要用 todo_write 代替。`;

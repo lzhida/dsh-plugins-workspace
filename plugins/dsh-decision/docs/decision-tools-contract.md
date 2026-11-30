@@ -54,7 +54,7 @@
 | 9   | `decision_calibrate` | 10/11  |
 | 10  | `decision_arbiter`   | 10/11  |
 
-**冲突检查结论（已执行）**：全仓 `plugins/**/*.ts` 的 `defineTool` name 匹配共 156 处，实际占用名为 `anytype_*` / `memory_*` / `wiki_*` / `taskboard_*` / `victauri_*` / `patent` 组（`disclosure_template_fill`、`disclosure_check`、`patent_claims_check`、`claims_evidence_check`、`draft_review_check`、`claims_code_map`、`patent_search`、`application_scaffold`、`claims_ab_diff`、`figure_manifest`、`case_index`）与 `ask_user_question`；宿主 `packages/**/*.ts` 中匹配 `decision_[a-z_]+` 的仅 2 处无关测试字段（`decision_reason_type` / `decision_reason`）。**`decision_` 前缀与宿主及本仓既有工具零冲突**，且与既有 `ask_user_question` 不冲突。
+**冲突检查结论（已执行）**：全仓 `plugins/**/*.ts` 的 `defineTool` name 匹配共 156 处，实际占用名为 `anytype_*` / `memory_*` / `wiki_*` / `kanban_*` / `victauri_*` / `patent` 组（`disclosure_template_fill`、`disclosure_check`、`patent_claims_check`、`claims_evidence_check`、`draft_review_check`、`claims_code_map`、`patent_search`、`application_scaffold`、`claims_ab_diff`、`figure_manifest`、`case_index`）与 `ask_user_question`；宿主 `packages/**/*.ts` 中匹配 `decision_[a-z_]+` 的仅 2 处无关测试字段（`decision_reason_type` / `decision_reason`）。**`decision_` 前缀与宿主及本仓既有工具零冲突**，且与既有 `ask_user_question` 不冲突。
 
 ### 1.3 工具开关与模型依赖
 

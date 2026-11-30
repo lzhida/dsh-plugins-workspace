@@ -207,7 +207,7 @@ describe('dsh-llm-fallback README', () => {
     expect(readme).toContain('`~/.dsh` 下的两类文件');
     expect(readme).toContain('宿主托管配置');
     expect(readme).toContain('插件自有数据');
-    expect(readme).toContain('dsh-taskboard.json');
+    expect(readme).toContain('dsh-kanban.json');
     expect(readme).toContain('storages/');
     expect(readme).toContain('docs/llm-fallback-roadmap.md');
     // profile 层(可写落点)与 home 层(机器级只读)的区分

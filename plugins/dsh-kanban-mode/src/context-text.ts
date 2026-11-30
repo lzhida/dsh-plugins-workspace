@@ -45,15 +45,15 @@ export const CONTEXT_SECTIONS: readonly ContextSection[] = [
   {
     title: '总纪律',
     bullets: [
-      '先查板：开工第一步先 taskboard_list 查本项目看板，有可认领的 todo 卡先按纪律认领，再读代码。',
-      '先读后动：动卡前先 taskboard_get 读完整描述并读评论；评论视为最新需求，若要求等待/暂缓就停下汇报，不改状态。',
+      '先查板：开工第一步先 kanban_list 查本项目看板，有可认领的 todo 卡先按纪律认领，再读代码。',
+      '先读后动：动卡前先 kanban_get 读完整描述并读评论；评论视为最新需求，若要求等待/暂缓就停下汇报，不改状态。',
       '先认领再干活：把卡从 todo 迁到 in_progress（带 ifVersion）成功之后，才开始读代码与分析实现。',
       '认领失败即停：版本冲突、项目边界不符、已被他人持有，一律停止并报告，绝不循环重试或接管他人任务。',
       '版本冲突只重试一次：ifVersion 冲突时重新读卡，仅当状态仍可认领且需求未变时用新版本号重试一次，再失败即停止报告。',
       '验收交接：实现并自验后提交结构化执行报告（摘要 / 改动文件 / 自验 / 风险），评论里归档补充细节，再把卡迁到 in_review。',
       '完成须用户确认：永不把卡迁到 done——done 是用户的确认动作；验收清单全勾也不等于完成；blocked=无法继续，canceled=不再继续。',
       'backlog=未授权：backlog 里的卡不算批准执行，被指派也不是授权，除非用户明确要求。',
-      '清单纪律：执行阶段任何操作前先更新官方任务清单：更新任务清单 → 执行动作 → 回写卡片清单。todo_write 管会话任务清单（本会话的工作分解），taskboard_checklist 管卡片验收清单（看板卡的 DoD 条目）。官方计划模式文案禁止规划期使用 todo_write；规划阶段仍以 exit_plan_mode 提交计划，不要用 todo_write 代替。',
+      '清单纪律：执行阶段任何操作前先更新官方任务清单：更新任务清单 → 执行动作 → 回写卡片清单。todo_write 管会话任务清单（本会话的工作分解），kanban_checklist 管卡片验收清单（看板卡的 DoD 条目）。官方计划模式文案禁止规划期使用 todo_write；规划阶段仍以 exit_plan_mode 提交计划，不要用 todo_write 代替。',
     ],
   },
   {
@@ -61,7 +61,7 @@ export const CONTEXT_SECTIONS: readonly ContextSection[] = [
     bullets: [
       '复杂需求先拆成多卡再动手，一张卡 = 一个可独立验收的功能点。',
       '拆分表先给用户确认：先用 ask_user_question 或纯文本给出「卡标题 / 目标 / 验收标准 / 前置依赖」拆分表。',
-      '用户确认后才落卡：确认之前不 taskboard_create，避免把没拍板的拆分直接写进看板。',
+      '用户确认后才落卡：确认之前不 kanban_create，避免把没拍板的拆分直接写进看板。',
     ],
   },
   {
@@ -111,16 +111,16 @@ export const CONTEXT_SECTIONS: readonly ContextSection[] = [
   {
     title: '收割',
     bullets: [
-      "收割（把任务分支合回目标分支）只在前置任务 status==='done' 之后执行：依赖门禁把 in_review 也算「前置已满足」，所以收割前必须 taskboard_get 显式确认被收割卡的 status 确为 done，否则停手并报告，不得抢跑。",
+      "收割（把任务分支合回目标分支）只在前置任务 status==='done' 之后执行：依赖门禁把 in_review 也算「前置已满足」，所以收割前必须 kanban_get 显式确认被收割卡的 status 确为 done，否则停手并报告，不得抢跑。",
       '目标分支默认 = 收割时主区当前分支；需要指定时传 targetBranch（必须是本地已有分支，且 ≠ 任务分支，否则工具直接拒绝）。',
       '变基优先：默认在任务检出内 rebase 目标分支，再在主区 merge --no-ff；任务分支已有 upstream 且已推送 → 拒绝变基（不改写已推送历史），降级为 --no-ff 合并并置 degraded=true，notes 写明「拒绝变基」。',
       '主区脏不擅动：主区有未提交改动 → 工具拒绝收割并报脏文件清单，绝不替人 stash / clean / reset。',
       '全程本地操作、永不 push；push 与一切远端操作一律交用户。',
-      '冲突先给结构化清单再问人：从 taskboard_harvest 输出的 conflict.files（冲突文件清单）与 suggestions（冲突类型 + 两侧摘要）先列清单，再用 ask_user_question 问「AI 解决 / 手动解决」——不许跳过清单直接动手。',
-      'AI 解决：在任务检出内逐文件解决（编辑 + git add）→ 再调 taskboard_harvest(mode=apply) 续跑（工具检测到进行中的 rebase / merge 会走 --continue 收尾）。',
+      '冲突先给结构化清单再问人：从 kanban_harvest 输出的 conflict.files（冲突文件清单）与 suggestions（冲突类型 + 两侧摘要）先列清单，再用 ask_user_question 问「AI 解决 / 手动解决」——不许跳过清单直接动手。',
+      'AI 解决：在任务检出内逐文件解决（编辑 + git add）→ 再调 kanban_harvest(mode=apply) 续跑（工具检测到进行中的 rebase / merge 会走 --continue 收尾）。',
       '手动解决：工具保留冲突现场（rebase / merge 进行中，不 abort、不清理），并输出「手动收割指引」（分支名、目标分支、检出路径、建议命令序列）；人在检出内解决后 git add，再跑一次 apply 续跑。',
       '二次冲突最多再问一轮：AI 解决后仍冲突 → 至多再问一轮，仍冲突就停手交人。',
-      "收割卡模板（agent 直接抄）：blockedBy=[被收割的任务卡 id]、presetId=kanban-mode、execution 用 claim（人认领）或 cron（定时）、prompt 显式写「先 taskboard_get 确认前置 status==='done'，否则停手」并调用 taskboard_harvest(mode=apply)。注意 blockedBy 门禁只在依赖总开关开启时生效（插件 0.10.1 起，看板设置可关），所以 prompt 里的「显式确认 done」纪律无论如何都要保留。",
+      "收割卡模板（agent 直接抄）：blockedBy=[被收割的任务卡 id]、presetId=kanban-mode、execution 用 claim（人认领）或 cron（定时）、prompt 显式写「先 kanban_get 确认前置 status==='done'，否则停手」并调用 kanban_harvest(mode=apply)。注意 blockedBy 门禁只在依赖总开关开启时生效（插件 0.10.1 起，看板设置可关），所以 prompt 里的「显式确认 done」纪律无论如何都要保留。",
     ],
   },
 ];

@@ -1,6 +1,6 @@
 # @zhidal/dsh-kanban-bundle
 
-看板模式聚合封装包：**一次安装同时装载** [看板基座 `@zhidal/dsh-taskboard`](../dsh-taskboard) 与
+看板模式聚合封装包：**一次安装同时装载** [看板基座 `@zhidal/dsh-kanban`](../dsh-kanban) 与
 [看板模式预设 `@zhidal/dsh-kanban-mode`](../dsh-kanban-mode)。
 
 纯 manifest 聚合包——无任何业务实现，只有 `package.json` + `cordis.patch.yml` +
@@ -12,7 +12,7 @@ taskboard-bundle 先例：`dependencies` 引用两个组件包 + `dsh.bundle.pat
 
 ```sh
 # 开发期（workspace 内，组件包为 workspace:* 协议）：先构建两组件产物再装本包
-pnpm --filter @zhidal/dsh-taskboard build
+pnpm --filter @zhidal/dsh-kanban build
 pnpm --filter @zhidal/dsh-kanban-mode build
 pnpm dsh plugin --profile <profile> add link:<仓库绝对路径>/plugins/dsh-kanban-bundle
 
@@ -22,7 +22,7 @@ dsh plugin --profile <profile> add @zhidal/dsh-kanban-bundle
 
 安装后自动装载两个组件插件。**只装本包一个即可（推荐用法）**——此时插件面板只有一张卡片、
 一个总开关（`启用 @zhidal/dsh-kanban-bundle`）；进入该包详情页后，两个组件各有独立开关
-`启用组件 @zhidal/dsh-taskboard` / `启用组件 @zhidal/dsh-kanban-mode`，可分别启停。
+`启用组件 @zhidal/dsh-kanban` / `启用组件 @zhidal/dsh-kanban-mode`，可分别启停。
 
 卸载：
 
@@ -34,10 +34,10 @@ pnpm dsh plugin --profile <profile> remove @zhidal/dsh-kanban-bundle
 
 | 包                        | 角色         | 本包行为                       |
 | ------------------------- | ------------ | ------------------------------ |
-| `@zhidal/dsh-taskboard`   | 看板基座     | 依赖并经补丁装载，不做任何修改 |
+| `@zhidal/dsh-kanban`      | 看板基座     | 依赖并经补丁装载，不做任何修改 |
 | `@zhidal/dsh-kanban-mode` | 看板模式预设 | 依赖并经补丁装载，不做任何修改 |
 
-装完即得：宿主权威任务台账 + 十个 `taskboard_*` 工具 + Web 看板（SSE）+ `kanban-mode`
+装完即得：宿主权威任务台账 + 十个 `kanban_*` 工具 + Web 看板（SSE）+ `kanban-mode`
 agent 预设（系统提示注入看板模式工作法七段）+ 内嵌建卡 skill `kanban-task-create` +
 三个看板模式工具（`kanban_ready_cards` / `kanban_plan_check` / `kanban_schedule_run`）。
 
@@ -51,7 +51,7 @@ agent 预设（系统提示注入看板模式工作法七段）+ 内嵌建卡 sk
 ## 行 id 与防重复挂载守卫
 
 补丁两行的 **id 与两个组件包各自 `cordis.patch.yml` 的 insert 行 id 完全一致**
-（`dsh-taskboard` / `dsh-kanban-mode`）：
+（`dsh-kanban` / `dsh-kanban-mode`）：
 
 - **行 id 必须与组件包一致**：loader 按 id 去重——bundle 层与组件包层对同一 id 只挂一份，
   避免「组件包单独安装 + 本包同时安装」时出现两套 SchedulerService（第二套会重复执行定时卡）。

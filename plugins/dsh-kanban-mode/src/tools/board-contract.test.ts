@@ -115,7 +115,7 @@ describe('dsh-kanban-mode tools 契约：依赖判定口径', () => {
   });
 
   it('与上游 shared/dependencies.ts 口径逐维对齐（等价场景矩阵比对预期）', () => {
-    // 上游真源 plugins/dsh-taskboard/src/shared/dependencies.ts 的
+    // 上游真源 plugins/dsh-kanban/src/shared/dependencies.ts 的
     // dependencyState 语义：satisfied = 前置存在 ∧ 同项目 ∧ 未软删 ∧
     // status ∈ {in_review, done}。下表每行构造等价场景并比对由该语义
     // 手工推导的预期值（kanban-mode 零跨包 import，故以矩阵断言对齐）。
@@ -194,7 +194,7 @@ describe('dsh-kanban-mode tools 契约：板服务软读取', () => {
       expect.unreachable('应当抛错');
     } catch (error) {
       expect(String(error)).toContain(
-        'dsh-taskboard 服务不可用：请安装并启用 @zhidal/dsh-taskboard 插件后重试',
+        'dsh-kanban 服务不可用：请安装并启用 @zhidal/dsh-kanban 插件后重试',
       );
     }
   });

@@ -134,15 +134,15 @@ describe('dsh-kanban-mode tools：kanban_schedule_run 生成卡契约', () => {
     const prompt = input.prompt ?? '';
     expect(prompt).toContain('前置未满足');
     expect(prompt).toContain('立即停止');
-    expect(prompt).toContain('taskboard_comment_add');
+    expect(prompt).toContain('kanban_comment_add');
     expect(prompt).toContain('不得强行执行');
     expect(prompt).toContain('不得自行移到 done');
     expect(prompt).toContain('kanban_ready_cards');
-    expect(prompt).toContain('taskboard_execution_report');
+    expect(prompt).toContain('kanban_execution_report');
     expect(prompt).toContain('in_review');
     expect(prompt).toContain('t-target');
     expect(prompt.length).toBeLessThanOrEqual(8000);
-    expect(buildSchedulePrompt('t-x')).toContain('taskboard_get');
+    expect(buildSchedulePrompt('t-x')).toContain('kanban_get');
   });
 
   it('description 写明定时执行卡职责、无人值守用途与已知限制', async () => {

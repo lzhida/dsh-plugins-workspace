@@ -29,7 +29,7 @@ export const READY_CARDS_TOOL_NAME = 'kanban_ready_cards';
 
 /** 工具描述（注册进宿主 tools 目录）。 */
 export const READY_CARDS_TOOL_DESCRIPTION =
-  '盘点看板当前可执行（ready）与被前置阻塞（blocked）的任务卡，并给出 Kahn 分层的并行执行波次（parallelBatches）。只读工具，不改任何卡。开工会前、领取任务前、规划并行批次时使用；需要 dsh-taskboard 插件提供的板服务。';
+  '盘点看板当前可执行（ready）与被前置阻塞（blocked）的任务卡，并给出 Kahn 分层的并行执行波次（parallelBatches）。只读工具，不改任何卡。开工会前、领取任务前、规划并行批次时使用；需要 dsh-kanban 插件提供的板服务。';
 
 /** 入参形状。 */
 export interface ReadyCardsArgs {

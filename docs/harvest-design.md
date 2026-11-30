@@ -2,10 +2,10 @@
 
 > 状态：**已实现**（2026-11-23 收割系列 6/6 收官）。本文既是方案也是实现契约；
 > 实现落在 `plugins/dsh-kanban-mode/src/harvest/`（新增 7 个源文件 + 同目录单测）与
-> `plugins/dsh-kanban-mode/src/tools/harvest.ts`（工具）；dsh-taskboard 侧动自研的
+> `plugins/dsh-kanban-mode/src/tools/harvest.ts`（工具）；dsh-kanban 侧动自研的
 > `src/local/`（评论写通道与建卡强制隔离）+ **一处已登记的 vendored 改动**
 > （`src/host/routes.ts` 建卡入口接入 `resolveIsolation`，登记见
-> `plugins/dsh-taskboard/docs/local-patches.json` 与 `docs/local-changes.md`）。
+> `plugins/dsh-kanban/docs/local-patches.json` 与 `docs/local-changes.md`）。
 > 证据：单测与契约测试见 `plugins/dsh-kanban-mode/src/harvest/*.test.ts`；隔离 profile
 > 实机证据（正常收割 / base 前进变基 / 冲突问询→AI 解决续跑 / canceled 丢弃 / done 钩子
 > 自动合并）见看板卡「收割系列 5/6」「验收联动系列 4/4」的交接评论。
@@ -16,7 +16,7 @@
 
 现状（事实基线见 §3）：任务卡在 worktree 隔离执行、agent 收尾提交、人验收（done）后，
 看板只提供**一次 `--no-ff` 合并**（GUI 一键），且冲突「原样报告，不自动解决」
-（`plugins/dsh-taskboard/docs/upstream-readme.md`，上游 v0.10.0 行为，本仓 vendored 一致）。
+（`plugins/dsh-kanban/docs/upstream-readme.md`，上游 v0.10.0 行为，本仓 vendored 一致）。
 **没有**变基、**没有**冲突 AI/手动分叉、**没有**目标分支选择、**没有**验收后自动触发的钩子。
 
 本方案要交付的闭环：
@@ -31,7 +31,7 @@
 
 **做**
 
-1. `taskboard_harvest` 工具（plan / apply 两态，幂等续跑），封装审查、变基、预检、合并、清理；
+1. `kanban_harvest` 工具（plan / apply 两态，幂等续跑），封装审查、变基、预检、合并、清理；
 2. 冲突问询分叉：工具返回结构化冲突 → agent 用 `ask_user_question` 问人 → AI 解决或停手交人；
 3. 目标分支：默认「合并时主区当前分支」（与 GUI 一键合并同语义），可参数指定；
 4. kanban-mode 工作法新增「收割段」纪律（`plugins/dsh-kanban-mode/src/context-text.ts`）；
@@ -42,29 +42,29 @@
 
 - 宿主侧 done 事件桥（`store.subscribe → ctx.provide` 事件面，需动已登记 `index.ts`）——本期用进程内轮询 `revision` 等效实现（§13.2），事件面留作 P3；
 - 执行层 isolation 钉死与缺席拒绝（需再动已登记 `execution.ts`）——缺席降级保留为已知限制（§13.1）；
-- 多仓库镜像收割（官方集成已禁用镜像，见 `plugins/dsh-taskboard/docs/local-changes.md` 卡片「官方集成系列 1/3」）；
+- 多仓库镜像收割（官方集成已禁用镜像，见 `plugins/dsh-kanban/docs/local-changes.md` 卡片「官方集成系列 1/3」）；
 - 任何 push / 远端操作 / 已推送历史改写（全局红线，见 §10）；
 - 改动 vendored 上游文件与客户端 UI（本期连联动需求也保持 vendored 零改动；GUI 适配列为后续可选）。
 
 ## 3. 事实基线（本仓已核实的硬事实）
 
-| 事实                                                                                                                                        | 依据                                                                                        |
-| ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| 官方 worktree 池：`<repo>/.agents/worktrees/<branch>`（按 `/` 嵌套）；`from` 缺省 `HEAD`，可传固定 commit                                   | `plugins/dsh-taskboard/docs/official-worktree-spike.md` §(b)（实测 `baseCommit: 0be76dc…`） |
-| 官方服务**没有** `--no-ff` 合并、分支删除、孤儿清理、「立即移除」API → 这些是插件侧的 git 收尾                                              | 同上，「官方能力边界 → 实现约束清单」                                                       |
-| 官方回收挂 Session 归档，冷会话 sandbox 回落 `read-only` → 实测 **retained**（检出与分支都留着）                                            | 同上 §(c)                                                                                   |
-| 结算只**采集**证据（commits / diffStat / dirtyFiles），不代提交；`TaskRecord.branch` 记录任务分支，execution 记 `baseCommit`/`worktreePath` | `plugins/dsh-taskboard/docs/local-changes.md` #25–#28、e2e 证据块                           |
-| 现有 git 收尾口径：`merge --no-ff`、`git worktree remove`（非 force，脏则拒）、`branch -d`；主区脏或冲突原样报告                            | 同上 #25、#28                                                                               |
-| 依赖门禁判定 `satisfied = 前置 status ∈ {in_review, done}`                                                                                  | `plugins/dsh-kanban-mode/README.md` 「准备卡」口径与 `src/tools/board-contract.ts`          |
-| 板服务已导出（`ctx.provide('dsh-taskboard', boardService)`），含 `snapshot/getTask/listTasks/createTask/updateTask`（ifVersion 乐观锁）     | `plugins/dsh-taskboard/src/local/board-service.ts`、`src/index.ts`（已登记改动）            |
-| kanban-mode 不 import taskboard 包运行时；板服务经 `ctx.get('dsh-taskboard')` **软读取**                                                    | `plugins/dsh-kanban-mode/README.md` 「看板模式三工具」                                      |
+| 事实                                                                                                                                        | 依据                                                                                     |
+| ------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| 官方 worktree 池：`<repo>/.agents/worktrees/<branch>`（按 `/` 嵌套）；`from` 缺省 `HEAD`，可传固定 commit                                   | `plugins/dsh-kanban/docs/official-worktree-spike.md` §(b)（实测 `baseCommit: 0be76dc…`） |
+| 官方服务**没有** `--no-ff` 合并、分支删除、孤儿清理、「立即移除」API → 这些是插件侧的 git 收尾                                              | 同上，「官方能力边界 → 实现约束清单」                                                    |
+| 官方回收挂 Session 归档，冷会话 sandbox 回落 `read-only` → 实测 **retained**（检出与分支都留着）                                            | 同上 §(c)                                                                                |
+| 结算只**采集**证据（commits / diffStat / dirtyFiles），不代提交；`TaskRecord.branch` 记录任务分支，execution 记 `baseCommit`/`worktreePath` | `plugins/dsh-kanban/docs/local-changes.md` #25–#28、e2e 证据块                           |
+| 现有 git 收尾口径：`merge --no-ff`、`git worktree remove`（非 force，脏则拒）、`branch -d`；主区脏或冲突原样报告                            | 同上 #25、#28                                                                            |
+| 依赖门禁判定 `satisfied = 前置 status ∈ {in_review, done}`                                                                                  | `plugins/dsh-kanban-mode/README.md` 「准备卡」口径与 `src/tools/board-contract.ts`       |
+| 板服务已导出（`ctx.provide('dsh-kanban', boardService)`），含 `snapshot/getTask/listTasks/createTask/updateTask`（ifVersion 乐观锁）        | `plugins/dsh-kanban/src/local/board-service.ts`、`src/index.ts`（已登记改动）            |
+| kanban-mode 不 import 看板基座包运行时；板服务经 `ctx.get('dsh-kanban')` **软读取**                                                         | `plugins/dsh-kanban-mode/README.md` 「看板模式三工具」                                   |
 
 ## 4. 落点与文件清单
 
 **全部新增落在 `plugins/dsh-kanban-mode`（本仓自研包，改动无 vendored 契约负担）**；
-`plugins/dsh-taskboard`（vendored）**只动已登记的最小面**：自研 `src/local/`（评论写通道与
+`plugins/dsh-kanban`（vendored）**只动已登记的最小面**：自研 `src/local/`（评论写通道与
 建卡强制隔离真源）+ 一处已登记的 `src/host/routes.ts`（建卡入口接入同一真源 `resolveIsolation`，
-登记见 `plugins/dsh-taskboard/docs/local-patches.json`）：
+登记见 `plugins/dsh-kanban/docs/local-patches.json`）：
 
 ```
 plugins/dsh-kanban-mode/src/harvest/
@@ -81,9 +81,9 @@ plugins/dsh-kanban-mode/src/context-text.ts       # 工作法第七段扩展「�
 ```
 
 工具注册沿用 `src/tools/register.ts` 既有模式（`ctx.tools.register`，spec 形状与
-`taskboard_*` 同形，见 `docs/upstream-alignment.md`）。
+`kanban_*` 同形，见 `docs/upstream-alignment.md`）。
 
-**为什么放 kanban-mode 而不是 taskboard**：taskboard 是 vendored 包，动上游文件必须登记
+**为什么放 kanban-mode 而不是 dsh-kanban**：dsh-kanban 是 vendored 包，动上游文件必须登记
 `local-patches.json` + `local-sha256.txt`（`docs/local-changes.md` 三段式契约），而收割
 所需的全部输入（任务分支、worktree 路径、baseCommit、项目根）都能从**软读取的板服务**
 
@@ -92,7 +92,7 @@ plugins/dsh-kanban-mode/src/context-text.ts       # 工作法第七段扩展「�
 
 ## 5. 工具契约
 
-### `taskboard_harvest`
+### `kanban_harvest`
 
 | 参数           | 类型                             | 说明                                            |
 | -------------- | -------------------------------- | ----------------------------------------------- |
@@ -153,7 +153,7 @@ plan ──► apply ──► (冲突) ──► 冲突态检出保留 ──�
 | 7   | 合并预检      | `git merge-tree --write-tree target branch`（git ≥ 2.38）；旧版降级 `merge --no-commit` + `--abort` 试合并          | 冲突 → `conflict`（kind=merge）                                                             |
 | 8   | 合并          | 主区 `git merge --no-ff branch`（与现有 GUI 合并口径一致）                                                          | 失败 → `merge --abort` + failed（主区脏态由 abort 还原）                                    |
 | 9   | 清理          | `git worktree remove`（非 force，脏则拒并报告）+ 可选 `git branch -d`                                               | 失败不影响已完成的合并，只报 `notes`                                                        |
-| 10  | 留痕          | 输出结构化结果；agent 侧写 `taskboard_comment_add` + 交接（见 §9）                                                  | —                                                                                           |
+| 10  | 留痕          | 输出结构化结果；agent 侧写 `kanban_comment_add` + 交接（见 §9）                                                     | —                                                                                           |
 
 **变基 vs 合并的取舍**：默认变基（线性历史、任务分支未推送，改写安全）；若任务分支已推送
 → 拒绝变基，直接走 `--no-ff` 合并，并在输出里置 `degraded=true` + notes 写明
@@ -168,7 +168,7 @@ plan ──► apply ──► (冲突) ──► 冲突态检出保留 ──�
 
 1. 工具返回 `conflict.files` + 每文件的冲突类型（双方新增/修改/删除）+ 两侧内容摘要；
 2. agent 调 `ask_user_question`：「AI 解决 / 手动解决」；
-3. **AI 解决**：agent 在检出内逐文件解决（编辑 + `git add`）→ 调 `taskboard_harvest(mode=apply)`
+3. **AI 解决**：agent 在检出内逐文件解决（编辑 + `git add`）→ 调 `kanban_harvest(mode=apply)`
    续跑 → 工具检测进行中的 rebase/merge → `--continue` → 继续到合并；
 4. **手动解决**：工具**保留冲突现场**（rebase / merge 进行中，不 abort、不清理），输出「手动收割指引」清单
    （分支名、目标分支、检出路径、建议命令序列）；人在检出内解决后 `git add`，再跑一次 `apply`
@@ -184,22 +184,22 @@ plan ──► apply ──► (冲突) ──► 冲突态检出保留 ──�
   「base 是否前进」，供审查参考。
 - **手动指定**：`targetBranch` 参数（必须是本地已有分支），并校验 ≠ 任务分支。
 - **可选增强（P1.5，待拍板）**：把创建时的 base 分支名写进 task 记录（需改 vendored
-  `src/host/execution.ts` 或改由 taskboard 在 isolation 时记录到 description），让「默认 =
+  `src/host/execution.ts` 或改由 dsh-kanban 在 isolation 时记录到 description），让「默认 =
   原创建分支」严格成立。代价：触碰 vendored 上游文件（需登记 patch）。
 
 ## 9. 触发编排与留痕
 
 | 触发                | 机制                                                                     | 自动化程度                          |
 | ------------------- | ------------------------------------------------------------------------ | ----------------------------------- |
-| T1 会话内直呼       | 用户/agent 在项目会话调用 `taskboard_harvest`                            | 半自动（人发起）                    |
+| T1 会话内直呼       | 用户/agent 在项目会话调用 `kanban_harvest`                               | 半自动（人发起）                    |
 | T2 下游收割卡       | 任务卡 done → 收割卡 `blockedBy` 满足 → 认领或 cron 触发 → prompt 调工具 | 近自动（依赖门禁 + 调度器 tick）    |
 | T3 验收联动 watcher | 进程内轮询 `revision`，done → 直合/建收割卡，canceled → 丢弃（§13.2）    | 自动（验收即联动，延迟 ≈ 轮询间隔） |
 
 **T2 的坑**：依赖判定把 `in_review` 也算「满足」，所以收割卡 prompt 必须显式写
-「先 `taskboard_get` 确认前置 `status==='done'`，否则停手」——这是纪律，不能指望门禁。
+「先 `kanban_get` 确认前置 `status==='done'`，否则停手」——这是纪律，不能指望门禁。
 
 **留痕**：工具只做 git 侧动作与结构化输出；评论与执行报告由 agent 会话按既有纪律写
-（`taskboard_comment_add` → `taskboard_execution_report`）。联动 watcher 的自动动作
+（`kanban_comment_add` → `kanban_execution_report`）。联动 watcher 的自动动作
 （直合/丢弃）经板服务新增评论写通道留痕（§13.2，`src/local/` 自研文件扩展）。
 
 ## 10. 风险与红线
@@ -241,7 +241,7 @@ plan ──► apply ──► (冲突) ──► 冲突态检出保留 ──�
 > 工作树上执行——严格要求每张卡执行时都新建分支和对应 worktree；验收通过（done）即合并，
 > 取消（canceled）即丢弃。
 > 实现形态：**vendored 上游改动仅为已登记的一处**（`src/host/routes.ts` 建卡入口接入真源
-> `resolveIsolation`，登记见 `plugins/dsh-taskboard/docs/local-patches.json`），其余全部落在
+> `resolveIsolation`，登记见 `plugins/dsh-kanban/docs/local-patches.json`），其余全部落在
 > 本仓自研 `src/local/` 与 kanban-mode 包。
 
 ### 13.0 事实基线（两轮源码调研，2026-11-23）
@@ -249,7 +249,7 @@ plan ──► apply ──► (冲突) ──► 冲突态检出保留 ──�
 状态迁移与感知：
 
 - done 与 canceled 写路径**完全统一**：GUI move / 工具 move / 结算三条入口全部汇入 `TaskStore.mutate`
-  （`plugins/dsh-taskboard/src/host/store.ts:255-289`，唯一写入口，串行队列+原子写盘）；
+  （`plugins/dsh-kanban/src/host/store.ts:255-289`，唯一写入口，串行队列+原子写盘）；
 - **done 只能来自 GUI**：工具路径显式拒绝（`src/host/tools.ts:692-694` "moving a task to done requires
   explicit user confirmation (GUI)"）；canceled 可来自 GUI 与工具；
 - canceled 迁移**零清理副作用**：不归档会话（仅 `to==='archived'` 且显式 `archiveSessions` 才归档，
@@ -298,10 +298,10 @@ plan ──► apply ──► (冲突) ──► 冲突态检出保留 ──�
   - 无冲突 ∧ 主区干净 ∧ base 检查通过 → 直接合并 → 删检出 + 删分支（`-d` 安全删）→ 经板服务
     评论写通道留痕（mergeCommit、diffStat、结果）；
   - 冲突 / 主区脏 / 其他拒绝态 → **不动手**，默认只在本卡写结构化留痕评论（冲突文件 /
-    类型 / 建议 / 主区绝对路径与 `taskboard_harvest apply` 续跑指引），由人在原卡会话或
+    类型 / 建议 / 主区绝对路径与 `kanban_harvest apply` 续跑指引），由人在原卡会话或
     任意会话接手（`DSH_HARVEST_CONFLICT_CARD=on` 恢复旧行为：自动建「收割执行卡」，
     `presetId='kanban-mode'`、`isolation='worktree'` 服从强制；prompt 内置冲突解决纪律：
-    在目标任务检出内解决冲突后 `taskboard_harvest apply` 续跑；会话用 `git -C` 绝对路径
+    在目标任务检出内解决冲突后 `kanban_harvest apply` 续跑；会话用 `git -C` 绝对路径
     操作主仓）；
   - 幂等：分支不存在 → noop；同一卡重复 done 事件安全；异常（服务缺席/无分支）→ 评论留痕，
     不阻塞队列；
@@ -317,7 +317,7 @@ plan ──► apply ──► (冲突) ──► 冲突态检出保留 ──�
 - 收割 2/6 管线新增 **discard 模式**（canceled 联动的执行体）；
 - 收割 5/6 e2e 增加联动场景（done 自动合并、冲突留痕与接手、canceled 丢弃、强制隔离生效）；
 - 收割 6/6 收官改为同时等待联动 e2e；
-- 事件桥（`store.subscribe` → `ctx.provide('dsh-taskboard-events')` 装配桥，需动已登记 `index.ts`）
+- 事件桥（`store.subscribe` → `ctx.provide('dsh-kanban-events')` 装配桥，需动已登记 `index.ts`）
   为 P3 备选升级路径；本期轮询零契约。
 
 ### 13.4 联动决策记录（2026-11-23，模型定稿）
@@ -328,7 +328,7 @@ plan ──► apply ──► (冲突) ──► 冲突态检出保留 ──�
 | 强制点     | 真源在 task-writer 层（自研文件），三入口（工具/板服务/GUI）共用；GUI 入口另有一处已登记的 vendored 接线 | 真源唯一；GUI 必须接线才生效，故动 `src/host/routes.ts` 并登记；执行层钉死需再动已登记 execution.ts，本期不做 |
 | 收割卡豁免 | 不设豁免，同样强制 worktree                                                                              | 规则纯粹；prompt 教 `git -C` 绝对路径                                                                         |
 | 丢弃强度   | aggressive（脏检出也删）+ 删前评论留痕 tip                                                               | 用户明确「不留任何东西」；reflog 提供后悔窗口                                                                 |
-| 落点包     | watcher/丢弃全在 kanban-mode；taskboard 包动自研 `src/local/` + 已登记的 `src/host/routes.ts`            | 底层不依赖上层；git-runner 复用；vendored 改动须登记（已在 local-patches.json 登记）                          |
+| 落点包     | watcher/丢弃全在 kanban-mode；dsh-kanban 包动自研 `src/local/` + 已登记的 `src/host/routes.ts`           | 底层不依赖上层；git-runner 复用；vendored 改动须登记（已在 local-patches.json 登记）                          |
 
 ## 14. 卡片系列
 

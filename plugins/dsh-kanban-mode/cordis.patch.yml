@@ -7,7 +7,7 @@
 #   ctx.agentPresets.register() 注册（见 src/index.ts），所以本文件**只插插件行**，
 #   不插预设行。
 #
-# 其它纪律（沿用本仓 dsh-taskboard / dsh-patent 的先例）：
+# 其它纪律（沿用本仓 dsh-kanban / dsh-patent 的先例）：
 #   - 行 name 必须写**包名**：实体安装（git/npm/tarball）时宿主按包 main 字段
 #     import dist/index.js；相对路径只在 patch 顶层 insert 会被锚定
 #     （anchorInsertedPluginNames），而 preset 的 config.plugins 里引用本包插件

@@ -1,10 +1,10 @@
 # @zhidal/dsh-kanban-bundle 聚合补丁：单 insert patch、两行平铺，
-# 分别装载看板基座（@zhidal/dsh-taskboard）与看板模式预设插件
+# 分别装载看板基座（@zhidal/dsh-kanban）与看板模式预设插件
 # （@zhidal/dsh-kanban-mode）。形态对齐包级 bundle patch 约定
-# （顶层数组 of loader patch entries，同 plugins/dsh-taskboard/cordis.patch.yml）。
+# （顶层数组 of loader patch entries，同 plugins/dsh-kanban/cordis.patch.yml）。
 #
 # ⚠️ 行 id 必须与两个组件包各自 cordis.patch.yml 的 insert 行 id 一致
-#    （dsh-taskboard / dsh-kanban-mode）：loader 按 id 去重——bundle 层与
+#    （dsh-kanban / dsh-kanban-mode）：loader 按 id 去重——bundle 层与
 #    组件包层对同一 id 只挂一份，避免同一包出现两套调度器（第二套
 #    SchedulerService 会重复执行定时卡）。
 #
@@ -27,9 +27,9 @@
 #   entry；因此要让本行被守卫禁用，对方（不同 id 的同包名 entry）必须排在
 #   前面（`dsh plugin add` 追加到列表尾部，即先装的在前）。
 - insert:
-    - id: dsh-taskboard
-      name: '@zhidal/dsh-taskboard'
-      disabled: !!js "[...ctx.loader.entries()].some((e) => e.options.name === '@zhidal/dsh-taskboard' && e.options.id !== 'dsh-taskboard' && !e.disabled)"
+    - id: dsh-kanban
+      name: '@zhidal/dsh-kanban'
+      disabled: !!js "[...ctx.loader.entries()].some((e) => e.options.name === '@zhidal/dsh-kanban' && e.options.id !== 'dsh-kanban' && !e.disabled)"
     - id: dsh-kanban-mode
       name: '@zhidal/dsh-kanban-mode'
       disabled: !!js "[...ctx.loader.entries()].some((e) => e.options.name === '@zhidal/dsh-kanban-mode' && e.options.id !== 'dsh-kanban-mode' && !e.disabled)"

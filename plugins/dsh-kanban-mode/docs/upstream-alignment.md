@@ -1,12 +1,12 @@
 # 上游口径对齐登记
 
 本卡（看板模式三工具）有两处「读上游源码搬运」——kanban-mode 是独立插件包，与
-dsh-taskboard **零跨包运行时 import**，因此把上游语义逐字本地化，并用单测锁定口径。
+dsh-kanban **零跨包运行时 import**，因此把上游语义逐字本地化，并用单测锁定口径。
 本文登记来源与对齐方式，供后续跟版核查。
 
 ## 1. 依赖判定口径（judgeDependencies）
 
-- **来源**：`plugins/dsh-taskboard/src/shared/dependencies.ts` 的 `dependencyState`
+- **来源**：`plugins/dsh-kanban/src/shared/dependencies.ts` 的 `dependencyState`
   （依赖判定唯一真源）。
 - **落点**：`src/tools/board-contract.ts` 的 `judgeDependencies(tasks, task)`。
 - **搬运语义（逐字）**：
@@ -30,7 +30,7 @@ dsh-taskboard **零跨包运行时 import**，因此把上游语义逐字本地�
 
 ## 2. 工具规格机制（defineTool 垫片）
 
-- **来源**：`plugins/dsh-taskboard/src/host/sdk.ts`（vendored 包自带的 sdk 垫片，它让
+- **来源**：`plugins/dsh-kanban/src/host/sdk.ts`（vendored 包自带的 sdk 垫片，它让
   宿主半区零运行时 `@deepseek-ai` 依赖）与 `src/host/tools.ts` 的注册面
   （`ctx.tools.register(definition)`）。
 - **落点**：`src/tools/define-tool.ts`（结构兼容重实现）+ `src/tools/register.ts`
@@ -56,5 +56,5 @@ render(args, value): [{type:'text', text}], execute } }`；
 ## 3. 软依赖先例
 
 板服务的读取方式照 `plugins/dsh-anytype/src/entries/wiki.ts:114` 的跨插件软依赖先例：
-`ctx.get('dsh-taskboard') as BoardServiceContract | undefined`，不声明 inject、invoke 时
+`ctx.get('dsh-kanban') as BoardServiceContract | undefined`，不声明 inject、invoke 时
 惰性解析；缺失时转可操作错误而不崩宿主。

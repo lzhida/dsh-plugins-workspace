@@ -1,5 +1,5 @@
 /**
- * 工具 taskboard_harvest：把一张已 done 的看板卡的 worktree 分支「收割」回
+ * 工具 kanban_harvest：把一张已 done 的看板卡的 worktree 分支「收割」回
  * 目标分支（plan 只读规划 / apply 执行收割）。
  *
  * 为什么工具只做编排、不做 git 动作：收割的全部 git 语义（变基、合并、冲突
@@ -14,7 +14,7 @@
  *   由 resolveHarvestTarget 给出可操作原因。
  *
  * 服务依赖（全部软读取，缺失时给可操作错误，**不改预设依赖**）：
- * - dsh-taskboard 板服务：取卡（见 board-contract.ts）；
+ * - dsh-kanban 板服务：取卡（见 board-contract.ts）；
  * - 宿主 workspaceRegistry 服务：把 workspaceId 解析成项目目录（见
  *   harvest/task-target.ts 的共享解析口径，watcher 与本工具同源）。
  *
@@ -41,8 +41,8 @@ import { resolveHarvestTarget } from '../harvest/task-target.ts';
 import type { WorkspaceRegistryFace } from '../harvest/task-target.ts';
 import type { CommitEntry } from '../harvest/inspect.ts';
 
-/** 工具名（与宿主根层 taskboard_* 工具同族，故不用 kanban_* 前缀）。 */
-export const HARVEST_TOOL_NAME = 'taskboard_harvest';
+/** 工具名（与宿主根层 kanban_* 看板工具族同族同源，故同挂 kanban_ 前缀）。 */
+export const HARVEST_TOOL_NAME = 'kanban_harvest';
 
 /** 宿主工作区注册表服务名（ctx.get 软读取面）。 */
 export const WORKSPACE_REGISTRY_SERVICE_NAME = 'workspaceRegistry';
@@ -56,7 +56,7 @@ export const WORKSPACE_REGISTRY_UNAVAILABLE_MESSAGE =
 
 /** 工具描述（注册进宿主 tools 目录）。 */
 export const HARVEST_TOOL_DESCRIPTION =
-  '收割看板卡的任务分支：把该卡 worktree 分支上的成果合并回目标分支，并按需清理检出与任务分支。mode=plan 是只读规划（给出待收割提交、改动文件与冲突预检，不改动任何 git 状态），mode=apply 才真正执行收割。前置条件：该卡已 done，且在 worktree 分支上有提交（非 done 的卡会被管线直接拒绝）。需要 dsh-taskboard 插件提供的板服务与宿主 workspaceRegistry 服务。遇到冲突时返回 conflict.files 与处理建议，在同一检出内解决后再次调用 mode=apply 即可续跑。';
+  '收割看板卡的任务分支：把该卡 worktree 分支上的成果合并回目标分支，并按需清理检出与任务分支。mode=plan 是只读规划（给出待收割提交、改动文件与冲突预检，不改动任何 git 状态），mode=apply 才真正执行收割。前置条件：该卡已 done，且在 worktree 分支上有提交（非 done 的卡会被管线直接拒绝）。需要 dsh-kanban 插件提供的板服务与宿主 workspaceRegistry 服务。遇到冲突时返回 conflict.files 与处理建议，在同一检出内解决后再次调用 mode=apply 即可续跑。';
 
 /** 入参形状（与 docs/harvest-design.md §5 参数表一致）。 */
 export interface HarvestArgs {
@@ -189,7 +189,7 @@ function resultHeadline(value: HarvestValue): string {
     case 'merged':
       return `收割完成：${value.branch} 的成果已合并到 ${value.targetBranch}`;
     case 'conflict':
-      return '收割遇到冲突并保留现场：解决冲突后在同一检出内再次调用 taskboard_harvest(mode=apply) 续跑';
+      return '收割遇到冲突并保留现场：解决冲突后在同一检出内再次调用 kanban_harvest(mode=apply) 续跑';
     case 'rejected':
       return `收割被拒绝：${value.reason ?? '（管线未给出原因）'}`;
     case 'noop':
@@ -300,7 +300,7 @@ function renderHarvest(args: HarvestArgs, value: HarvestValue): string[] {
 }
 
 /**
- * 构造 taskboard_harvest 工具定义（execute 时惰性软读取板服务与工作区注册表）。
+ * 构造 kanban_harvest 工具定义（execute 时惰性软读取板服务与工作区注册表）。
  *
  * @param ctx - 插件上下文（ctx.get 软读取面）。
  * @param options - 可选项（管线工厂；缺省每次 execute 新建真实管线）。

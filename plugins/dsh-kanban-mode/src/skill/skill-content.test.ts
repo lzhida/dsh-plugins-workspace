@@ -11,9 +11,9 @@ describe('dsh-kanban-mode 内嵌建卡 skill 正文', () => {
     expect(SKILL_NAME).toBe('kanban-task-create');
   });
 
-  it('描述写明何时使用（含 taskboard_create 与建卡触发词）', () => {
+  it('描述写明何时使用（含 kanban_create 与建卡触发词）', () => {
     expect(SKILL_DESCRIPTION.length).toBeGreaterThan(0);
-    expect(SKILL_DESCRIPTION).toContain('taskboard_create');
+    expect(SKILL_DESCRIPTION).toContain('kanban_create');
     expect(SKILL_DESCRIPTION).toContain('建卡');
   });
 
@@ -39,8 +39,8 @@ describe('dsh-kanban-mode 内嵌建卡 skill 正文', () => {
     }
   });
 
-  it('§0 门禁：无 taskboard_* 工具即停的语义保留', () => {
-    expect(SKILL_CONTENT).toContain('taskboard_*');
+  it('§0 门禁：无 kanban_* 工具即停的语义保留', () => {
+    expect(SKILL_CONTENT).toContain('kanban_*');
     expect(SKILL_CONTENT).toContain('立即停止');
     expect(SKILL_CONTENT).toContain('不模拟建卡');
   });
@@ -105,9 +105,9 @@ describe('dsh-kanban-mode 内嵌建卡 skill 正文', () => {
     }
   });
 
-  it('保留确认与落卡纪律：exit_plan_mode / taskboard_list / backlog', () => {
+  it('保留确认与落卡纪律：exit_plan_mode / kanban_list / backlog', () => {
     expect(SKILL_CONTENT).toContain('exit_plan_mode');
-    expect(SKILL_CONTENT).toContain('taskboard_list');
+    expect(SKILL_CONTENT).toContain('kanban_list');
     expect(SKILL_CONTENT).toContain('backlog');
     expect(SKILL_CONTENT).toContain('完成由用户确认');
     expect(SKILL_CONTENT).toContain('建卡 ≠ 授权执行');

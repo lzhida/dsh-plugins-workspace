@@ -3,11 +3,11 @@
  * raw JSON-Schema 子集，并在 execute 前做同样的参数预校验。
  *
  * 为什么本包自带一份（而不是 import 上游）：机制真源是 vendored 垫片
- * plugins/dsh-taskboard/src/host/sdk.ts 的 defineTool，但 kanban-mode 与
- * dsh-taskboard 零跨包运行时 import（本卡硬约束），因此照该垫片**结构兼容
+ * plugins/dsh-kanban/src/host/sdk.ts 的 defineTool，但 kanban-mode 与
+ * dsh-kanban 零跨包运行时 import（本卡硬约束），因此照该垫片**结构兼容
  * 重实现**同一机制——规格形状、编译结果、参数预校验与错误消息形状
  * （`Error: invalid arguments: …`）对齐；宿主 tools.register 拿到的
- * ToolDefinition 与上游 taskboard_* 工具完全同形。来源登记见
+ * ToolDefinition 与基座看板工具族（`kanban_*`）完全同形。来源登记见
  * docs/upstream-alignment.md。
  *
  * 相对上游垫片的精简（本包参数面只用到这些节点）：标量 string/number/

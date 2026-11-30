@@ -25,15 +25,15 @@
      PR 与分支 push 更新的 PR 自动出现在面板）；
    - `worktree` 提供官方工作树服务（`ctx.worktrees.create` 等）。
 
-### worktree 服务与 dsh-taskboard 的软依赖
+### worktree 服务与 dsh-kanban 的软依赖
 
-- 1/3 卡改造后的 `@zhidal/dsh-taskboard`（0.10.1 起）对官方 worktree 服务是
+- 1/3 卡改造后的 `@zhidal/dsh-kanban`（上游 v0.10.1 起）对官方 worktree 服务是
   **软依赖**：`ctx.get('worktrees')` 形状校验 fail-soft，零 `@deepseek-ai`
   运行时 import。
 - 服务可用 → 官方 create 接管任务 worktree（`agents.create` → attach →
   setPermission → `ctx.worktrees.create(agent, { name: 'task/<标题>+<任务ID>', from })`）。
 - 服务缺席 → `isolation: none` 降级并在启用提示里写明原因，工作流不阻塞。
-- 详见 `plugins/dsh-taskboard/docs/official-worktree-spike.md`（spike 结论与
+- 详见 `plugins/dsh-kanban/docs/official-worktree-spike.md`（spike 结论与
   能力边界表）。
 
 ### subagent（进程外子代理）
@@ -46,11 +46,11 @@
 
 ## 二、官方限制（如实声明）
 
-| 能力     | 限制                                                                                                                                                                                                                                |
-| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| forge    | 仅支持 GitHub / github.com 一个 provider（无 GitLab）；模型目前没有读取已绑定变更请求的工具，PR 信息只能靠执行会话回写看板                                                                                                          |
-| worktree | 单仓单 worktree 池（`<repo>/.agents/worktrees/<branch>`），多仓镜像禁用；官方回收挂 Session 归档事件，冷会话回落 `retained`，纯 git 收尾（`merge --no-ff` / `git worktree remove` 非 force / `branch -d`）由 dsh-taskboard 插件保留 |
-| subagent | one-shot 委派（每次新进程、无续接 / 无池化 / 无审批路径）；CLI 本机自备并登录（codex 协议基线 `@openai/codex@0.147.0`）；官方包 `publishConfig.access: restricted`                                                                  |
+| 能力     | 限制                                                                                                                                                                                                                             |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| forge    | 仅支持 GitHub / github.com 一个 provider（无 GitLab）；模型目前没有读取已绑定变更请求的工具，PR 信息只能靠执行会话回写看板                                                                                                       |
+| worktree | 单仓单 worktree 池（`<repo>/.agents/worktrees/<branch>`），多仓镜像禁用；官方回收挂 Session 归档事件，冷会话回落 `retained`，纯 git 收尾（`merge --no-ff` / `git worktree remove` 非 force / `branch -d`）由 dsh-kanban 插件保留 |
+| subagent | one-shot 委派（每次新进程、无续接 / 无池化 / 无审批路径）；CLI 本机自备并登录（codex 协议基线 `@openai/codex@0.147.0`）；官方包 `publishConfig.access: restricted`                                                               |
 
 ## 三、看板验收链衔接（启用 forge 后的闭环）
 
@@ -70,9 +70,9 @@ worktree 隔离 → 任务分支（task/<标题>+<任务ID>）→ 执行会话�
 
 ## 四、与本包的落点对照
 
-| 落点                                                    | 内容                                                                          |
-| ------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `src/context-text.ts`                                   | 工作法第七段「Git 收尾与变更请求」（条件式口径 + PR URL 回写硬要求）          |
-| `src/skill/skill-content.ts`                            | 4.0 交接纪律、Verification 第 11 条、Pitfalls、硬约束第 19 条的同款条件式口径 |
-| `docs/official-subagent.md`                             | subagent 三件套的启用步骤与限制                                               |
-| `plugins/dsh-taskboard/docs/official-worktree-spike.md` | worktree 软依赖改造结论与能力边界                                             |
+| 落点                                                 | 内容                                                                          |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `src/context-text.ts`                                | 工作法第七段「Git 收尾与变更请求」（条件式口径 + PR URL 回写硬要求）          |
+| `src/skill/skill-content.ts`                         | 4.0 交接纪律、Verification 第 11 条、Pitfalls、硬约束第 19 条的同款条件式口径 |
+| `docs/official-subagent.md`                          | subagent 三件套的启用步骤与限制                                               |
+| `plugins/dsh-kanban/docs/official-worktree-spike.md` | worktree 软依赖改造结论与能力边界                                             |

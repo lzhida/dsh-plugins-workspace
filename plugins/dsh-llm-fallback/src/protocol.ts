@@ -10,7 +10,7 @@
  * - 如果所有候选都失败,用户会看到错误信息(代码级契约,与 prompt 无关);
  * - 模型不应主动配置 fallback(由用户在 settings 里设置)。
  *
- * order=2970(PLUGIN 类档位,与宿主 taskboard 2950 等 section 同档)。
+ * order=2970(PLUGIN 类档位,与宿主 dsh-kanban 2950 等 section 同档)。
  * 文本不含 `{{var}}`,适配 dsh 0.2.0-rc.2 renderPrompt 严格校验。
  */
 

@@ -1,6 +1,6 @@
 /**
  * 客户端半区构建：直接产出 web shell 的惰性 CJS 注册壳（对照
- * dsh-open-in-zed / dsh-taskboard 的同款配置）+ Tailwind v4 内联 CSS。
+ * dsh-open-in-zed / dsh-kanban 的同款配置）+ Tailwind v4 内联 CSS。
  *
  * 关键：esbuild `--format=cjs` 的入口模块体在产物顶层执行（顶层
  * `require("react")`），而宿主以 classic script 加载 combo——顶层没有

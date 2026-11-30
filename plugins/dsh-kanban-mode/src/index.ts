@@ -100,7 +100,7 @@ export async function apply(ctx: KanbanModeContext): Promise<void> {
   // 注册失败仅 console.warn 不抛。
   await registerKanbanTaskCreateSkill(ctx);
   // 看板模式三工具注册：独立于预设 / skill 注册成败；工具 execute 时才
-  // 惰性软读取 dsh-taskboard 板服务，注册期不解析（见 tools/board-contract.ts）。
+  // 惰性软读取 dsh-kanban 板服务，注册期不解析（见 tools/board-contract.ts）。
   registerKanbanTools(ctx);
   // 验收联动 watcher：任务状态「进入」done → 自动收割；「进入」canceled →
   // 自动丢弃。板服务在轮询时软读取（注册期不解析），服务缺席时静默降级。

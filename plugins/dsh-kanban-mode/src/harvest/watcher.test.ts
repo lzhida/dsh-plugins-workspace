@@ -58,7 +58,7 @@ import type {
 /** 事件轨迹：记录留痕 / 建卡 / 丢弃的先后顺序。 */
 type Trace = string[];
 
-/** 假板服务：可换台账、可收评论、可建卡；不碰真实 dsh-taskboard。 */
+/** 假板服务：可换台账、可收评论、可建卡；不碰真实 dsh-kanban。 */
 class FakeBoard implements BoardServiceContract {
   tasks: BoardTaskRecord[] = [];
   revision = 1;
@@ -352,7 +352,7 @@ describe('dsh-kanban-mode harvest:watcher 感知与队列', () => {
     const pipeline = new FakePipeline(trace);
     const watcher = createHarvestWatcher({
       context: makeContext({
-        'dsh-taskboard': board,
+        'dsh-kanban': board,
         workspaceRegistry: makeRegistry({ 'ws-1': '/repo' }),
       }),
       pipeline,
@@ -376,7 +376,7 @@ describe('dsh-kanban-mode harvest:watcher 感知与队列', () => {
     const pipeline = new FakePipeline(trace);
     const watcher = createHarvestWatcher({
       context: makeContext({
-        'dsh-taskboard': board,
+        'dsh-kanban': board,
         workspaceRegistry: makeRegistry({ 'ws-1': '/repo' }),
       }),
       pipeline,
@@ -413,7 +413,7 @@ describe('dsh-kanban-mode harvest:watcher 感知与队列', () => {
     const pipeline = new FakePipeline(trace);
     const watcher = createHarvestWatcher({
       context: makeContext({
-        'dsh-taskboard': board,
+        'dsh-kanban': board,
         workspaceRegistry: makeRegistry({ 'ws-1': '/repo' }),
       }),
       pipeline,
@@ -450,7 +450,7 @@ describe('dsh-kanban-mode harvest:watcher 感知与队列', () => {
     const pipeline = new FakePipeline(trace);
     const watcher = createHarvestWatcher({
       context: makeContext({
-        'dsh-taskboard': board,
+        'dsh-kanban': board,
         // 该卡所属项目没在本实例注册（别的机器 / 别的项目）。
         workspaceRegistry: makeRegistry({}),
       }),
@@ -482,7 +482,7 @@ describe('dsh-kanban-mode harvest:watcher 感知与队列', () => {
     const pipeline = new FakePipeline(trace);
     const watcher = createHarvestWatcher({
       context: makeContext({
-        'dsh-taskboard': board,
+        'dsh-kanban': board,
         workspaceRegistry: makeRegistry({ 'ws-1': '/repo' }),
       }),
       pipeline,
@@ -527,7 +527,7 @@ describe('dsh-kanban-mode harvest:watcher 感知与队列', () => {
     const pipeline = new FakePipeline(trace);
     const watcher = createHarvestWatcher({
       context: makeContext({
-        'dsh-taskboard': board,
+        'dsh-kanban': board,
         workspaceRegistry: makeRegistry({ 'ws-1': '/repo' }),
       }),
       pipeline,
@@ -561,7 +561,7 @@ describe('dsh-kanban-mode harvest:watcher 感知与队列', () => {
     const pipeline = new FakePipeline(trace);
     const watcher = createHarvestWatcher({
       context: makeContext({
-        'dsh-taskboard': board,
+        'dsh-kanban': board,
         workspaceRegistry: makeRegistry({ 'ws-1': '/repo' }),
       }),
       pipeline,
@@ -616,7 +616,7 @@ describe('dsh-kanban-mode harvest:watcher 感知与队列', () => {
     });
     const watcher = createHarvestWatcher({
       context: makeContext({
-        'dsh-taskboard': board,
+        'dsh-kanban': board,
         workspaceRegistry: makeRegistry({ 'ws-1': '/repo' }),
       }),
       pipeline,
@@ -657,7 +657,7 @@ describe('dsh-kanban-mode harvest:watcher 感知与队列', () => {
     await watcher.poll();
 
     expect(warns).toHaveLength(1);
-    expect(warns[0]).toContain('dsh-taskboard');
+    expect(warns[0]).toContain('dsh-kanban');
   });
 
   it('板服务缺少评论写通道时降级：留痕跳过但管线照跑', async () => {
@@ -673,7 +673,7 @@ describe('dsh-kanban-mode harvest:watcher 感知与队列', () => {
     const warns: string[] = [];
     const watcher = createHarvestWatcher({
       context: makeContext({
-        'dsh-taskboard': board,
+        'dsh-kanban': board,
         workspaceRegistry: makeRegistry({ 'ws-1': '/repo' }),
       }),
       pipeline,
@@ -706,7 +706,7 @@ describe('dsh-kanban-mode harvest:watcher 感知与队列', () => {
     const watcher = createHarvestWatcher({
       // workspaceRegistry 里没有 ws-1 → 解析不出仓库目录（别的项目/别的机器）。
       context: makeContext({
-        'dsh-taskboard': board,
+        'dsh-kanban': board,
         workspaceRegistry: makeRegistry({}),
       }),
       pipeline,
@@ -740,7 +740,7 @@ describe('dsh-kanban-mode harvest:watcher 感知与队列', () => {
     const pipeline = new FakePipeline(trace);
     const watcher = createHarvestWatcher({
       context: makeContext({
-        'dsh-taskboard': board,
+        'dsh-kanban': board,
         workspaceRegistry: makeRegistry({ 'ws-1': '/repo' }),
       }),
       pipeline,
@@ -782,7 +782,7 @@ describe('dsh-kanban-mode harvest:watcher 感知与队列', () => {
     );
     const watcher = createHarvestWatcher({
       context: makeContext({
-        'dsh-taskboard': board,
+        'dsh-kanban': board,
         workspaceRegistry: makeRegistry({ 'ws-1': '/repo' }),
       }),
       pipeline,
@@ -807,9 +807,9 @@ describe('dsh-kanban-mode harvest:watcher 感知与队列', () => {
     expect(created.urgency).toBe('normal');
     expect(created.blockedBy).toEqual(['t-1']);
     expect(created.execution).toEqual({ mode: 'claim' });
-    expect(created.description ?? '').toContain('[taskboard_harvest]');
+    expect(created.description ?? '').toContain('[kanban_harvest]');
     expect(created.prompt ?? '').toContain('git -C "/repo"');
-    expect(created.prompt ?? '').toContain('taskboard_harvest');
+    expect(created.prompt ?? '').toContain('kanban_harvest');
     // 冲突路径不得动 git 的合并动作（只建卡）。
     expect(board.comments[0].body).toContain('自动收割未完成');
   });
@@ -828,7 +828,7 @@ describe('dsh-kanban-mode harvest:watcher 感知与队列', () => {
     );
     const watcher = createHarvestWatcher({
       context: makeContext({
-        'dsh-taskboard': board,
+        'dsh-kanban': board,
         workspaceRegistry: makeRegistry({ 'ws-1': '/repo' }),
       }),
       pipeline,
@@ -850,7 +850,7 @@ describe('dsh-kanban-mode harvest:watcher 感知与队列', () => {
     expect(body).toContain('已留痕，等待接手');
     expect(body).toContain('如何续跑');
     expect(body).toContain('git -C "/repo"');
-    expect(body).toContain('taskboard_harvest');
+    expect(body).toContain('kanban_harvest');
     expect(body).toContain('mode=apply');
   });
 
@@ -868,7 +868,7 @@ describe('dsh-kanban-mode harvest:watcher 感知与队列', () => {
     );
     const watcher = createHarvestWatcher({
       context: makeContext({
-        'dsh-taskboard': board,
+        'dsh-kanban': board,
         workspaceRegistry: makeRegistry({ 'ws-1': '/repo' }),
       }),
       pipeline,
@@ -896,7 +896,7 @@ describe('dsh-kanban-mode harvest:watcher 感知与队列', () => {
             id: 'h-1',
             status: 'in_progress',
             title: '收割执行：做点事',
-            description: '[taskboard_harvest] 自动收割未完成',
+            description: '[kanban_harvest] 自动收割未完成',
           }),
         ],
       },
@@ -906,7 +906,7 @@ describe('dsh-kanban-mode harvest:watcher 感知与队列', () => {
     const pipeline = new FakePipeline(trace);
     const watcher = createHarvestWatcher({
       context: makeContext({
-        'dsh-taskboard': board,
+        'dsh-kanban': board,
         workspaceRegistry: makeRegistry({ 'ws-1': '/repo' }),
       }),
       pipeline,
@@ -922,7 +922,7 @@ describe('dsh-kanban-mode harvest:watcher 感知与队列', () => {
         id: 'h-1',
         status: 'done',
         title: '收割执行：做点事',
-        description: '[taskboard_harvest] 自动收割未完成',
+        description: '[kanban_harvest] 自动收割未完成',
       }),
     ];
     board.revision = 2;
@@ -950,7 +950,7 @@ describe('dsh-kanban-mode harvest:watcher 感知与队列', () => {
     });
     const watcher = createHarvestWatcher({
       context: makeContext({
-        'dsh-taskboard': board,
+        'dsh-kanban': board,
         workspaceRegistry: makeRegistry({ 'ws-1': '/repo' }),
       }),
       pipeline,
@@ -1012,7 +1012,7 @@ describe('dsh-kanban-mode harvest:watcher 丢弃路径', () => {
       });
       const watcher = createHarvestWatcher({
         context: makeContext({
-          'dsh-taskboard': board,
+          'dsh-kanban': board,
           workspaceRegistry: makeRegistry({ 'ws-1': dir }),
         }),
         pipeline,
@@ -1075,7 +1075,7 @@ describe('dsh-kanban-mode harvest:watcher 丢弃路径', () => {
     }));
     const watcher = createHarvestWatcher({
       context: makeContext({
-        'dsh-taskboard': board,
+        'dsh-kanban': board,
         workspaceRegistry: makeRegistry({ 'ws-1': '/repo' }),
       }),
       pipeline,
@@ -1139,7 +1139,7 @@ describe('dsh-kanban-mode harvest:watcher 环境开关', () => {
     const pipeline = new FakePipeline(trace);
     const watcher = createHarvestWatcher({
       context: makeContext({
-        'dsh-taskboard': board,
+        'dsh-kanban': board,
         workspaceRegistry: makeRegistry({ 'ws-1': '/repo' }),
       }),
       pipeline,
@@ -1205,7 +1205,7 @@ describe('dsh-kanban-mode harvest:watcher 真实 git 端到端', () => {
       board.enableComments();
       const watcher = createHarvestWatcher({
         context: makeContext({
-          'dsh-taskboard': board,
+          'dsh-kanban': board,
           workspaceRegistry: makeRegistry({ 'ws-1': dir }),
         }),
         runner,
@@ -1294,7 +1294,7 @@ describe('dsh-kanban-mode harvest:watcher 真实 git 端到端', () => {
       board.enableComments();
       const watcher = createHarvestWatcher({
         context: makeContext({
-          'dsh-taskboard': board,
+          'dsh-kanban': board,
           workspaceRegistry: makeRegistry({ 'ws-1': dir }),
         }),
         runner,

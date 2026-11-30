@@ -1,5 +1,5 @@
 /**
- * harvest.ts 测试：taskboard_harvest 工具契约（参数 schema / 输出结构 /
+ * harvest.ts 测试：kanban_harvest 工具契约（参数 schema / 输出结构 /
  * 降级文案）与一条真实 git 的 plan 端到端链路。
  *
  * 替身策略：板服务与工作区注册表用本包内 fake（不跨包 import）；管线用注入的
@@ -132,7 +132,7 @@ function makeCtx(
 } {
   return {
     get: (name: string) => {
-      if (name === 'dsh-taskboard') return fakeBoard(tasks);
+      if (name === 'dsh-kanban') return fakeBoard(tasks);
       if (name === 'workspaceRegistry') {
         return registry === null ? undefined : registry;
       }
@@ -141,11 +141,11 @@ function makeCtx(
   };
 }
 
-describe('dsh-kanban-mode tools：taskboard_harvest 工具面', () => {
+describe('dsh-kanban-mode tools：kanban_harvest 工具面', () => {
   it('工具名与参数契约对齐设计文档 §5', () => {
     const tool = buildHarvestTool({});
     expect(tool.name).toBe(HARVEST_TOOL_NAME);
-    expect(tool.name).toBe('taskboard_harvest');
+    expect(tool.name).toBe('kanban_harvest');
     expect(tool.description).toContain('done');
     expect(tool.parameters).toMatchObject({
       type: 'object',
@@ -327,7 +327,7 @@ describe('dsh-kanban-mode tools：taskboard_harvest 工具面', () => {
   });
 });
 
-describe('dsh-kanban-mode tools：taskboard_harvest 真实 git 端到端', () => {
+describe('dsh-kanban-mode tools：kanban_harvest 真实 git 端到端', () => {
   it('plan 模式经真实管线给出待收割提交与改动文件（只读，不改 git 状态）', async () => {
     const runner: GitRunner = createGitRunner();
     const dir = await mkdtemp(path.join(tmpdir(), 'dsh-kanban-harvest-tool-'));
@@ -366,7 +366,7 @@ describe('dsh-kanban-mode tools：taskboard_harvest 真实 git 端到端', () =>
       ]);
       const tool = buildHarvestTool({
         get: (name: string) =>
-          name === 'dsh-taskboard'
+          name === 'dsh-kanban'
             ? board
             : { get: (id: string) => ({ id, path: dir }) },
       });

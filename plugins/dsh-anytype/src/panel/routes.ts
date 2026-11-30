@@ -3,7 +3,7 @@
  *
  * ## 通道形态
  *
- * 沿用 dsh-taskboard 已实证的形态：宿主 `webServer` 服务注册一个 prefix
+ * 沿用 dsh-kanban 已实证的形态：宿主 `webServer` 服务注册一个 prefix
  * 路由，本文件在 prefix 下按路径分发两个只读 GET 端点：
  *
  * - `GET /dsh-anytype/panel/status` → 连接状态 + 空间列表 + 最近笔记；

@@ -1,14 +1,14 @@
 /**
  * 看板模式工具的注册入口。
  *
- * 机制：工具规格照 vendored sdk 垫片（plugins/dsh-taskboard/src/host/sdk.ts）
+ * 机制：工具规格照 vendored sdk 垫片（plugins/dsh-kanban/src/host/sdk.ts）
  * 的 defineTool 结构兼容重实现（见 define-tool.ts），经宿主 tools.register
  * 逐个注册——与上游 registerTaskboardTools 的注册面完全同形
  * （ToolDefinition{name,description,parameters,output:{schema,render},execute}）。
  *
  * 工具集：三个看板只读/调度工具（kanban_*）+ 一个收割工具
- * （taskboard_harvest，收敛任务分支成果回目标分支；工具名不挂 kanban_ 前缀，
- * 因为它服务的是宿主根层的 taskboard_* 工具族，与之同形同源）。
+ * （kanban_harvest，收敛任务分支成果回目标分支；它服务的是宿主根层的
+ * kanban_* 看板工具族，故同挂 kanban_ 前缀，与之同形同源）。
  *
  * 降级口径（对齐 src/index.ts 既有容错风格）：tools 服务缺失 → console.warn
  * 后跳过全部工具注册（预设与 skill 注册互不连累）；单个工具 register 抛错
@@ -28,7 +28,7 @@ export const KANBAN_TOOL_NAMES = [
   'kanban_ready_cards',
   'kanban_plan_check',
   'kanban_schedule_run',
-  'taskboard_harvest',
+  'kanban_harvest',
 ] as const;
 
 /** 宿主 tools 服务的本地窄接口（照上游 ToolContextFace.register 面）。 */

@@ -1,12 +1,12 @@
 /**
- * 板服务契约（共享基建）：本卡对宿主 `dsh-taskboard` 板服务的本地窄接口、
+ * 板服务契约（共享基建）：本卡对宿主 `dsh-kanban` 板服务的本地窄接口、
  * 软读取入口与依赖判定口径。
  *
- * 为什么不 import @zhidal/dsh-taskboard：kanban-mode 与上游包零跨包运行时
- * import（硬约束），接口形状照 plugins/dsh-taskboard/src/local/board-service.ts
+ * 为什么不 import @zhidal/dsh-kanban：kanban-mode 与上游包零跨包运行时
+ * import（硬约束），接口形状照 plugins/dsh-kanban/src/local/board-service.ts
  * 的 BoardService 真源**结构兼容**声明，只保留本卡真正调用的面。
  *
- * 依赖判定 judgeDependencies 照上游 plugins/dsh-taskboard/src/shared/
+ * 依赖判定 judgeDependencies 照上游 plugins/dsh-kanban/src/shared/
  * dependencies.ts 的 dependencyState 逐字重实现（该文件是唯一真源），来源
  * 登记见 docs/upstream-alignment.md；board-contract.test.ts 与上游口径
  * 逐维对齐断言。
@@ -197,11 +197,11 @@ export interface BoardServiceContract {
 }
 
 /** 软读取板服务的宿主服务名。 */
-export const BOARD_SERVICE_NAME = 'dsh-taskboard';
+export const BOARD_SERVICE_NAME = 'dsh-kanban';
 
 /** 板服务不可用的可操作报错文案（工具 execute 与注册降级共用）。 */
 export const BOARD_SERVICE_UNAVAILABLE_MESSAGE =
-  'dsh-taskboard 服务不可用：请安装并启用 @zhidal/dsh-taskboard 插件后重试';
+  'dsh-kanban 服务不可用：请安装并启用 @zhidal/dsh-kanban 插件后重试';
 
 /** 本卡工具的错误码（消息形状对齐 vendored ERR：`Error: <code>: <detail>`）。 */
 export const TOOL_ERR = {
@@ -219,7 +219,7 @@ export interface BoardServiceConsumerContext {
 
 /**
  * 惰性软读取板服务（invoke 时调用，不在注册期解析）。
- * 对齐 dsh-anytype wiki 先例：不声明 inject、运行时 `ctx.get('dsh-taskboard')`，
+ * 对齐 dsh-anytype wiki 先例：不声明 inject、运行时 `ctx.get('dsh-kanban')`，
  * 服务缺失返回 undefined（上游 board-service.ts 头注释约定的消费方式）。
  */
 export function resolveBoardService(
@@ -275,7 +275,7 @@ export interface BoardDependencyJudgement {
  * 记录面 vs 门禁面的已知口径差异，消费方需要门禁面结论时以
  * `dependencyBlock()` 为准。
  *
- * 版本锚：与 vendored @zhidal/dsh-taskboard（上游 v0.10.1）
+ * 版本锚：与 vendored @zhidal/dsh-kanban（上游 v0.10.1）
  * `src/shared/dependencies.ts` 的 `dependencyState` 判定口径对齐
  * （判定函数 0.10.0 → 0.10.1 未变，0.10.1 新增的是同文件的
  * `dependenciesEnabled` 总开关；上游升级时同步核对 `docs/upstream-alignment.md`）。

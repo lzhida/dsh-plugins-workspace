@@ -22,7 +22,7 @@
  * - `DSH_HARVEST_WATCH_INTERVAL_MS`：轮询间隔（毫秒）。非法或 <=0 回落默认 800。
  * - `DSH_HARVEST_WATCH`：取 `off` / `0` / `false` 时**不启动** watcher；
  *   其余值（含未设置）启动。e2e 用它在「工具直呼」场景关掉自动收割，
- *   避免与手动 `taskboard_harvest` 调用抢同一张卡。
+ *   避免与手动 `kanban_harvest` 调用抢同一张卡。
  * - `DSH_HARVEST_CONFLICT_CARD`：取 `on` / `1` / `true` 时，done 冲突/拒绝
  *   自动建「收割执行卡」派发 agent；**默认关闭**——只在本卡写结构化留痕
  *   评论（含续跑指引），由人在原卡会话/任意会话里让 agent 续跑或手动处理。
@@ -85,7 +85,7 @@ export const CONFLICT_CARD_ENV = 'DSH_HARVEST_CONFLICT_CARD';
  * 与工具直呼面同名（`src/tools/harvest.ts`）；工具名若调整，这里要同步，
  * 否则收割执行卡的提示词会让 agent 去调一个不存在的工具。
  */
-export const HARVEST_TOOL_NAME = 'taskboard_harvest';
+export const HARVEST_TOOL_NAME = 'kanban_harvest';
 
 /** 留痕评论的来源标记（写入上游 threadId，便于与用户/会话评论区分）。 */
 const COMMENT_SOURCE = 'dsh-kanban-mode';
@@ -266,7 +266,7 @@ export function resolveWatchEnabled(
 /**
  * done 冲突/拒绝时是否自动建「收割执行卡」：
  * 默认**关闭**——只在本卡写结构化留痕评论（含续跑指引），由人在原卡会话
- * 或任意会话里让 agent 跑 `taskboard_harvest apply` 续跑，或手动按指引处理；
+ * 或任意会话里让 agent 跑 `kanban_harvest apply` 续跑，或手动按指引处理；
  * 环境变量取 `on` / `1` / `true` 时恢复自动建卡（旧行为）。
  */
 export function resolveConflictCardEnabled(
@@ -655,7 +655,7 @@ export function createHarvestWatcher(
       if (!boardMissingWarned) {
         boardMissingWarned = true;
         warn(
-          `${LOG_PREFIX} 未找到 dsh-taskboard 板服务，验收联动 watcher 降级为不动作`,
+          `${LOG_PREFIX} 未找到 dsh-kanban 板服务，验收联动 watcher 降级为不动作`,
         );
       }
       return undefined;
@@ -743,7 +743,7 @@ export function createHarvestWatcher(
       presetId: HARVEST_CARD_PRESET_ID,
       description: buildHarvestCardDescription(card, result),
       prompt: buildHarvestCardPrompt(card, result),
-      // 机器门禁：目标卡交付前收割执行卡不应被认领。注意（dsh-taskboard 0.10.1
+      // 机器门禁：目标卡交付前收割执行卡不应被认领。注意（上游 dsh-taskboard v0.10.1
       // 起）该门禁只在依赖总开关开启时生效——上游缺省关闭，本仓 vendored 版缺省
       // 钉为开启（local-patches.json 第 16 条）；总开关被用户显式关闭期间这里传
       // 参会被静默丢弃，顺序兜底完全靠收割 prompt 里的「显式确认 done」纪律。

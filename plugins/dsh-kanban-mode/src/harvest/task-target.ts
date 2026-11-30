@@ -17,7 +17,7 @@ import type {
   BoardTaskRecord,
 } from '../tools/board-contract.ts';
 
-/** 宿主 workspaceRegistry 服务的本地窄接口（照 dsh-taskboard 宿主用法）。 */
+/** 宿主 workspaceRegistry 服务的本地窄接口（照 dsh-kanban 宿主用法）。 */
 export interface WorkspaceRegistryFace {
   /** 按项目 id 取项目；不存在返回 undefined。项目对象带绝对路径 `path`。 */
   get(
@@ -68,7 +68,7 @@ export type TargetResolution =
 export const HARVEST_CARD_TITLE_PREFIX = '收割执行：';
 
 /** 收割执行卡的稳定标记（写进卡片描述，识别收割卡，防递归）。 */
-export const HARVEST_CARD_MARKER = '[taskboard_harvest]';
+export const HARVEST_CARD_MARKER = '[kanban_harvest]';
 
 /**
  * 取最后一条带分支信息的执行记录。

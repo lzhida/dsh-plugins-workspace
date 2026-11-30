@@ -24,7 +24,7 @@ pnpm changeset:publish      # 手动发布公开包到 npm(自动流水线的备
 
 # —— tag 发布(本工具,tag 名 = {短包名}-v{X.Y.Z};message 自动带 CHANGELOG 版本段)——
 pnpm release list                       # 子包清单:包名 / 版本 / 可见性 / tag 名预览
-pnpm release tag dsh-taskboard          # 为当前已提交版本补打 annotated tag
+pnpm release tag dsh-kanban          # 为当前已提交版本补打 annotated tag
 pnpm release tag --all                  # 批量:尚无 tag 的子包全打,已有的跳过(幂等)
 pnpm release tag --all --dry-run        # 预览将创建/跳过哪些 tag 与 tag message,零副作用
 
@@ -138,7 +138,7 @@ github-release <tag>`(需 gh 已安装并登录,或配置 GH_TOKEN)。创建步�
 ## 语义与边界
 
 - **tag 命名**:短包名(不含 npm scope,与包目录同名)+ `-v` + 精确版本
-  (如 `dsh-taskboard-v0.2.0`),与 Tauri 官方插件 monorepo 的 tag 形态一致,
+  (如 `dsh-kanban-v0.2.0`),与 Tauri 官方插件 monorepo 的 tag 形态一致,
   同仓库多插件的发布标记互不干扰。Changesets 原生 tag 硬编码为
   `pkg@version`(`changeset publish` / `changeset git-tag` 均不可配置格式),
   故配置 `privatePackages.tag: false` 全部关掉,tag 语义由本工具统一。

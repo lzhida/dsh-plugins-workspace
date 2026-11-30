@@ -38,7 +38,7 @@ export class ReleaseError extends Error {
 
 /** workspace 内一个受版本管理的子包。 */
 export interface WorkspacePackage {
-  /** 完整包名,如 `@zhidal/dsh-taskboard`。 */
+  /** 完整包名,如 `@zhidal/dsh-kanban`。 */
   readonly name: string;
   /** 不含 scope 的短名,与包目录名一致,作为 git tag 前缀。 */
   readonly shortName: string;
@@ -46,7 +46,7 @@ export interface WorkspacePackage {
   readonly version: string;
   /** package.json 的 private 字段(true 的包不发布 npm,仅做仓库内版本标记)。 */
   readonly isPrivate: boolean;
-  /** 相对仓库根目录的 posix 风格目录,如 `plugins/dsh-taskboard`。 */
+  /** 相对仓库根目录的 posix 风格目录,如 `plugins/dsh-kanban`。 */
   readonly dir: string;
 }
 
@@ -85,7 +85,7 @@ export function parseSemver(
   return parts;
 }
 
-/** 生成 git tag 名:`{短包名}-v{版本}`,如 `dsh-taskboard-v0.2.0`。 */
+/** 生成 git tag 名:`{短包名}-v{版本}`,如 `dsh-kanban-v0.2.0`。 */
 export function tagFor(shortName: string, version: string): string {
   return `${shortName}-v${version}`;
 }

@@ -111,7 +111,7 @@ describe('dsh-kanban-mode 看板工作法文案', () => {
     const text = harvest.bullets.join('\n');
     // 硬门禁：必须显式确认前置 status==='done'，否则停手。
     expect(text).toContain("status==='done'");
-    expect(text).toContain('taskboard_get');
+    expect(text).toContain('kanban_get');
     expect(text).toContain('停手');
     // 依赖门禁把 in_review 也算满足——必须写明这一坑。
     expect(text).toContain('in_review');

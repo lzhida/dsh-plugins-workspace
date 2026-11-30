@@ -43,18 +43,19 @@ skill、目标、计划模式组、压缩组、委派组、交互、任务跟踪
 扩展不属于复刻偏差：上游行集本身零改动，扩展行在提供方未安装时不挂载、不影响
 行集其余部分的复刻语义。
 
-## 硬红线：行集内不得出现 dsh-taskboard
+## 硬红线：行集内不得出现 dsh-kanban
 
-宿主根层已经注册了 `taskboard_*` 工具。预设内再挂 dsh-taskboard 插件，会在该作用域再注册一套
+宿主根层已经注册了 `kanban_*` 工具。预设内再挂 dsh-kanban 插件，会在该作用域再注册一套
 同名工具（遮蔽根层工具），并额外实例化**第二套 SchedulerService** → 定时卡被重复执行。
 
 因此：
 
-- `src/preset-def.ts` 的行集里没有任何指向 dsh-taskboard 的行；
-- `src/preset-def.test.ts` 断言「行 id / 行名不得匹配 taskboard，且序列化结果不得出现
-  `@zhidal/dsh-taskboard`」；
-- `scripts/build.ts` 断言「两个产物都不得把 `dsh-taskboard` / `@zhidal/dsh-taskboard`
-  作为插件名或包名引入」（看板**文案**里出现 `taskboard_list` 这类工具名是允许的：工具由宿主
+- `src/preset-def.ts` 的行集里没有任何指向 dsh-kanban 的行；
+- `src/preset-def.test.ts` 断言「行 id / 行名不得匹配基座看板包身份（新包名 dsh-kanban，排除本包
+  自身的 dsh-kanban-mode；旧包名 dsh-taskboard 一并防回流），且序列化结果不得出现
+  `@zhidal/dsh-kanban`」；
+- `scripts/build.ts` 断言「两个产物都不得把 `dsh-kanban` / `@zhidal/dsh-kanban`
+  作为插件名或包名引入」（看板**文案**里出现 `kanban_list` 这类工具名是允许的：工具由宿主
   根层提供，预设只引用、不挂插件行）。
 
 ## 跟版策略（上游 standard 漂移怎么办）

@@ -39,7 +39,7 @@ export const SCHEDULE_RUN_TOOL_NAME = 'kanban_schedule_run';
 
 /** 工具描述。 */
 export const SCHEDULE_RUN_TOOL_DESCRIPTION =
-  '为一张目标卡生成「看板模式定时执行卡」（写操作）：新卡 presetId 固定 kanban-mode、blockedBy 锁定目标卡、execution 为 scheduled（cron 定期或 runAt 一次性二选一）。用于无人值守 / 非高峰期自动执行看板任务的场景；触发时执行会话先检查目标卡状态，前置未满足则立即停止。blockedBy 锁定只在依赖总开关开启时生效（dsh-taskboard 0.10.1 起，本仓 vendored 版缺省开启；看板设置被用户显式关闭期间锁定静默不生效，顺序由生成卡 prompt 内置纪律兜底）。需要 dsh-taskboard 插件提供的板服务。';
+  '为一张目标卡生成「看板模式定时执行卡」（写操作）：新卡 presetId 固定 kanban-mode、blockedBy 锁定目标卡、execution 为 scheduled（cron 定期或 runAt 一次性二选一）。用于无人值守 / 非高峰期自动执行看板任务的场景；触发时执行会话先检查目标卡状态，前置未满足则立即停止。blockedBy 锁定只在依赖总开关开启时生效（上游 dsh-taskboard v0.10.1 起，本仓 vendored 版缺省开启；看板设置被用户显式关闭期间锁定静默不生效，顺序由生成卡 prompt 内置纪律兜底）。需要 dsh-kanban 插件提供的板服务。';
 
 /** 入参形状。 */
 export interface ScheduleRunArgs {
@@ -101,10 +101,10 @@ export function buildScheduleDescription(
 export function buildSchedulePrompt(targetTaskId: string): string {
   return [
     '【看板模式定时执行纪律（kanban-mode 预设卡）】',
-    `1. 先读后动：先 taskboard_get 目标卡 ${targetTaskId} 并读全部评论（评论视为最新需求；若要求等待/暂缓，停下并在本卡 comment_add 说明，不改目标卡状态）。`,
-    `2. 前置门禁：若目标卡不在 todo / in_progress，或 dependency_blocked（前置未满足）则立即停止：用 taskboard_comment_add 记录原因，不得强行执行。`,
+    `1. 先读后动：先 kanban_get 目标卡 ${targetTaskId} 并读全部评论（评论视为最新需求；若要求等待/暂缓，停下并在本卡 comment_add 说明，不改目标卡状态）。`,
+    `2. 前置门禁：若目标卡不在 todo / in_progress，或 dependency_blocked（前置未满足）则立即停止：用 kanban_comment_add 记录原因，不得强行执行。`,
     `3. 可执行确认：用 kanban_ready_cards 确认目标卡可执行后，按目标卡的 prompt 执行。`,
-    '4. 交接纪律：自验 → taskboard_execution_report 提交结构化报告；报告接口失败时改用 taskboard_comment_add 归档同一份报告 → 把本卡移到 in_review。',
+    '4. 交接纪律：自验 → kanban_execution_report 提交结构化报告；报告接口失败时改用 kanban_comment_add 归档同一份报告 → 把本卡移到 in_review。',
     '5. 不得自行移到 done：done 是用户确认动作，执行者严禁代点；验收归人。',
   ].join('\n');
 }
@@ -137,7 +137,7 @@ function resolveTarget(
   const target = board.getTask(args.targetTaskId);
   if (target === undefined) {
     throw new Error(
-      `Error: ${TOOL_ERR.notFound}: 目标卡不存在：${args.targetTaskId}（先用 taskboard_get 确认 id，已删除的卡也会命中此错误）`,
+      `Error: ${TOOL_ERR.notFound}: 目标卡不存在：${args.targetTaskId}（先用 kanban_get 确认 id，已删除的卡也会命中此错误）`,
     );
   }
   if (

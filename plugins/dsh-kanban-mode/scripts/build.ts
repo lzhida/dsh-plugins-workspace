@@ -138,40 +138,45 @@ assert(
 );
 
 // 断言三：硬红线（原「零 dsh-taskboard 引用」断言的精确化改造）。
-// 看板模式三工具经 ctx.get('dsh-taskboard') 在**运行时软读取**板服务（对齐
+// 看板模式四工具经 ctx.get('dsh-kanban') 在**运行时软读取**板服务（对齐
 // dsh-anytype wiki 先例），服务缺失的可操作报错文案里也会出现插件名——
-// 带引号的 'dsh-taskboard' 字面量在入口产物中自此是合法存在。原断言的
+// 带引号的 'dsh-kanban' 字面量在入口产物中自此是合法存在。原断言的
 // 实质红线改为三件事，逐一守住：
-//   a) 零跨包 import/require（不得 import @zhidal/dsh-taskboard 任何子路径）；
-//   b) 零插件行形状引用（预设行集不得挂 dsh-taskboard 行——防双
-//      SchedulerService 与 taskboard_* 工具名遮蔽）；
-//   c) board-context 子产物保持零 dsh-taskboard 痕迹（它不含工具代码）。
-const TASKBOARD_IMPORT_REFERENCE =
-  /(?:from|require\()\s*["'](?:@zhidal\/)?dsh-taskboard/;
+//   a) 零跨包 import/require（不得 import @zhidal/dsh-kanban 任何子路径）；
+//   b) 零插件行形状引用（预设行集不得挂 dsh-kanban 行——防双
+//      SchedulerService 与 kanban_* 工具名遮蔽）；
+//   c) board-context 子产物保持零 dsh-kanban 痕迹（它不含工具代码）。
+// 改名后三条正则**同时匹配新旧两个包名**（dsh-kanban | dsh-taskboard）：
+// 基座包已改名，产物里残留旧名一律视为违规；旧名分支是双保险，防止将来
+// vendor 新上游时把旧名当合法写法悄悄漏检。
+const KANBAN_IMPORT_REFERENCE =
+  /(?:from|require\()\s*["'](?:@zhidal\/)?dsh-(?:kanban|taskboard)/;
 assert(
-  !TASKBOARD_IMPORT_REFERENCE.test(indexArtifact) &&
-    !TASKBOARD_IMPORT_REFERENCE.test(boardContextArtifact),
-  '产物不得 import/require dsh-taskboard 包（板服务只允许运行时软读取）',
+  !KANBAN_IMPORT_REFERENCE.test(indexArtifact) &&
+    !KANBAN_IMPORT_REFERENCE.test(boardContextArtifact),
+  '产物不得 import/require dsh-kanban 包（板服务只允许运行时软读取）',
 );
-const TASKBOARD_ROW_SHAPE =
-  /(?:id|name)\s*:\s*["'](?:@zhidal\/)?dsh-taskboard["']/;
+const KANBAN_ROW_SHAPE =
+  /(?:id|name)\s*:\s*["'](?:@zhidal\/)?dsh-(?:kanban|taskboard)["']/;
 assert(
-  !TASKBOARD_ROW_SHAPE.test(indexArtifact) &&
-    !TASKBOARD_ROW_SHAPE.test(boardContextArtifact),
-  '产物不得把 dsh-taskboard 挂成预设插件行（防双 SchedulerService + 工具遮蔽）',
+  !KANBAN_ROW_SHAPE.test(indexArtifact) &&
+    !KANBAN_ROW_SHAPE.test(boardContextArtifact),
+  '产物不得把 dsh-kanban 挂成预设插件行（防双 SchedulerService + 工具遮蔽）',
 );
-const TASKBOARD_ANY_REFERENCE =
-  /["'](?:@zhidal\/)?dsh-taskboard(?:\/[^"']*)?["']/;
+const KANBAN_ANY_REFERENCE =
+  /["'](?:@zhidal\/)?dsh-(?:kanban|taskboard)(?:\/[^"']*)?["']/;
 assert(
-  !TASKBOARD_ANY_REFERENCE.test(boardContextArtifact),
-  'dist/board-context.js 必须零 dsh-taskboard 痕迹（工具代码只在入口产物）',
+  !KANBAN_ANY_REFERENCE.test(boardContextArtifact),
+  'dist/board-context.js 必须零 dsh-kanban 痕迹（工具代码只在入口产物）',
 );
 
-// 断言四：板服务软读取与三工具注册标记（正面断言，配对断言三的红线）。
+// 断言四：板服务软读取与四工具注册标记（正面断言，配对断言三的红线）。
+// 软读取标记用带引号的服务名字面量匹配：不能只 includes('dsh-kanban')——
+// 那会被插件自身名 'dsh-kanban-mode' 命中而失去判别力。
 assert(
-  indexArtifact.includes('dsh-taskboard') &&
+  /["']dsh-kanban["']/.test(indexArtifact) &&
     indexArtifact.includes('BOARD_SERVICE_NAME'),
-  'dist/index.js 必须含 dsh-taskboard 板服务软读取标记（BOARD_SERVICE_NAME）',
+  'dist/index.js 必须含 dsh-kanban 板服务软读取标记（BOARD_SERVICE_NAME）',
 );
 assert(
   indexArtifact.includes('kanban_ready_cards') &&

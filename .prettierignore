@@ -8,11 +8,11 @@ pnpm-lock.yaml
 plugins/*/web/app.js
 plugins/*/client/index.js
 
-# vendored 上游源码（Apache-2.0，逐字保留，见 plugins/dsh-taskboard/docs/local-changes.md）
+# vendored 上游源码（Apache-2.0，逐字保留，见 plugins/dsh-kanban/docs/local-changes.md）
 # 只豁免上游原样迁入的文件；本仓自有的 src/local/ 仍受 Prettier 门禁约束
-plugins/dsh-taskboard/src/client/
-plugins/dsh-taskboard/src/host/
-plugins/dsh-taskboard/src/shared/
-plugins/dsh-taskboard/src/index.ts
-plugins/dsh-taskboard/src/invariant.ts
-plugins/dsh-taskboard/docs/upstream-readme.md
+plugins/dsh-kanban/src/client/
+plugins/dsh-kanban/src/host/
+plugins/dsh-kanban/src/shared/
+plugins/dsh-kanban/src/index.ts
+plugins/dsh-kanban/src/invariant.ts
+plugins/dsh-kanban/docs/upstream-readme.md

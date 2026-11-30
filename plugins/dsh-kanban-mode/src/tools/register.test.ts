@@ -16,7 +16,7 @@ describe('dsh-kanban-mode tools：注册入口', () => {
       'kanban_ready_cards',
       'kanban_plan_check',
       'kanban_schedule_run',
-      'taskboard_harvest',
+      'kanban_harvest',
     ]);
   });
 
@@ -106,7 +106,7 @@ describe('dsh-kanban-mode tools：注册入口', () => {
     };
     // ctx.get 返回 undefined → 板服务缺失的可操作错误（证明软读取面已传入）。
     await expect(readyCards.execute({}, undefined)).rejects.toThrowError(
-      'dsh-taskboard 服务不可用',
+      'dsh-kanban 服务不可用',
     );
   });
 });

@@ -16,16 +16,16 @@
 
 看板上下文入口会向系统提示注册一个 `order=185` 的段落，内容是**看板模式工作法八段**：
 
-| 段落               | 要点                                                                                                                                                                               |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 总纪律             | 先查板 → 先读后动 → 先认领；版本冲突只重试一次；验收交接；完成须用户确认；backlog = 未授权                                                                                         |
-| 拆卡               | 复杂需求先拆成多卡，**拆分表先给用户确认**再落卡；一张卡 = 一个可独立验收的功能点                                                                                                  |
-| 前置               | 有真实先后依赖时用 `blockedBy` 落机器门禁（依赖总开关开启时生效，dsh-taskboard 0.10.1 起看板设置可关，关闭期间门禁不拦、顺序靠卡内文字）；只是建议顺序就只写文字，不设门禁         |
-| 并行               | 没有前置关系的卡可以并行；**被前置阻塞的卡必须等前置完成，否则立即停止**；官方进程外子代理是可选工位                                                                               |
-| 定时               | 定时卡用于无人值守 / 套餐非高峰期 / 套餐重置后的时间窗口；定时卡默认按看板模式执行                                                                                                 |
-| 验收               | 自验 → `execution_report` → 评论归档 → 置为待验收；**任务永不自行置完成，完成由用户确认**                                                                                          |
-| Git 收尾与变更请求 | 条件增强：启用官方 forge 后开 PR 且 **PR URL 回写 execution_report 与评论**（不回写则验收链断点）；未启用按仓库常规 git 纪律，不阻塞                                               |
-| 收割               | 验收 `done` 后把任务分支合回目标分支：**必须先 `taskboard_get` 确认前置 `status==='done'`**（in_review 不算）；冲突先列结构化清单再问人；永不 push、主区脏不擅动、不改写已推送历史 |
+| 段落               | 要点                                                                                                                                                                             |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 总纪律             | 先查板 → 先读后动 → 先认领；版本冲突只重试一次；验收交接；完成须用户确认；backlog = 未授权                                                                                       |
+| 拆卡               | 复杂需求先拆成多卡，**拆分表先给用户确认**再落卡；一张卡 = 一个可独立验收的功能点                                                                                                |
+| 前置               | 有真实先后依赖时用 `blockedBy` 落机器门禁（依赖总开关开启时生效，上游 dsh-taskboard v0.10.1 起看板设置可关，关闭期间门禁不拦、顺序靠卡内文字）；只是建议顺序就只写文字，不设门禁 |
+| 并行               | 没有前置关系的卡可以并行；**被前置阻塞的卡必须等前置完成，否则立即停止**；官方进程外子代理是可选工位                                                                             |
+| 定时               | 定时卡用于无人值守 / 套餐非高峰期 / 套餐重置后的时间窗口；定时卡默认按看板模式执行                                                                                               |
+| 验收               | 自验 → `execution_report` → 评论归档 → 置为待验收；**任务永不自行置完成，完成由用户确认**                                                                                        |
+| Git 收尾与变更请求 | 条件增强：启用官方 forge 后开 PR 且 **PR URL 回写 execution_report 与评论**（不回写则验收链断点）；未启用按仓库常规 git 纪律，不阻塞                                             |
+| 收割               | 验收 `done` 后把任务分支合回目标分支：**必须先 `kanban_get` 确认前置 `status==='done'`**（in_review 不算）；冲突先列结构化清单再问人；永不 push、主区脏不擅动、不改写已推送历史  |
 
 ## 官方能力集成（三件套，条件增强）
 
@@ -35,7 +35,7 @@
   执行会话完成改动后开 PR，并把 **PR URL 回写 execution_report 与任务评论**——
   官方模型没有读取已绑定变更请求的工具，不回写看板则验收链断点；验收人按
   PR diff 审查；
-- **worktree（任务工作树隔离）**：官方 worktree 服务可用时由 dsh-taskboard
+- **worktree（任务工作树隔离）**：官方 worktree 服务可用时由 dsh-kanban
   软依赖接管（任务分支 `task/<标题>+<任务ID>`），服务缺席降级 `isolation: none`；
 - **subagent（进程外子代理）**：见下一节与
   [docs/official-subagent.md](docs/official-subagent.md)。
@@ -74,12 +74,12 @@ skill，看板模式预设会话无需额外配置即可获得建卡方法论：
 ## 看板模式四工具
 
 插件在根层向宿主 `tools` 注册表（`ctx.tools.register`）注册四个工具，让看板模式会话能
-**在不挂 dsh-taskboard 行的前提下**盘点、校验、调度任务卡并执行收割。板服务经
-`ctx.get('dsh-taskboard')` 运行时软读取（对齐 dsh-anytype wiki 先例，不声明 inject）；
-服务缺失时工具抛可操作错误：`dsh-taskboard 服务不可用：请安装并启用 @zhidal/dsh-taskboard 插件后重试`。
+**在不挂 dsh-kanban 行的前提下**盘点、校验、调度任务卡并执行收割。板服务经
+`ctx.get('dsh-kanban')` 运行时软读取（对齐 dsh-anytype wiki 先例，不声明 inject）；
+服务缺失时工具抛可操作错误：`dsh-kanban 服务不可用：请安装并启用 @zhidal/dsh-kanban 插件后重试`。
 工具规格（name/description/参数 schema/output.render/execute）照 vendored sdk 垫片机制
 在本包结构兼容重实现（见 [docs/upstream-alignment.md](docs/upstream-alignment.md)），
-宿主 registry 拿到的 ToolDefinition 与上游 `taskboard_*` 工具同形。
+宿主 registry 拿到的 ToolDefinition 与基座看板工具族（`kanban_*`）同形。
 
 ### kanban_ready_cards（只读）
 
@@ -98,17 +98,17 @@ skill，看板模式预设会话无需额外配置即可获得建卡方法论：
   波次，只在 `blocked[]` 里报告 unmet）；
 - `concurrencyNote`：固定提示「宿主 scheduler maxConcurrent 默认 3，可在看板设置调整；每分钟 tick」。
 
-前置判定口径照上游 `plugins/dsh-taskboard/src/shared/dependencies.ts` 的 `dependencyState`
+前置判定口径照上游 `plugins/dsh-kanban/src/shared/dependencies.ts` 的 `dependencyState`
 逐字重实现（kanban-mode 零跨包运行时 import）：`satisfied = 前置存在 ∧ 同项目 ∧ 未软删 ∧
 status ∈ {in_review, done}`（前置不存在视为不满足，status 报 `missing`）。来源登记见
 [docs/upstream-alignment.md](docs/upstream-alignment.md)。
 
-**记录面 vs 门禁面（dsh-taskboard 0.10.1 起）**：上游 0.10.1 给看板设置加了「启用任务依赖」
+**记录面 vs 门禁面（上游 dsh-taskboard v0.10.1 起）**：上游 0.10.1 给看板设置加了「启用任务依赖」
 总开关（`dependenciesEnabled`，上游缺省关闭、本仓 vendored 版缺省钉为开启）。本工具的
 `ready[]/blocked[]` 判定吃台账**原始记录**（`task.blockedBy`），不看总开关——总开关被用户
 显式关闭期间，板服务门禁面（认领拦截、`dependencyBlock()`）停用，但本工具仍按记录报
-「等待前置」，与门禁面表现不同。需要门禁面结论时以 `taskboard_get` / 认领报错为准；
-机制详见 vendored `plugins/dsh-taskboard/docs/local-changes.md` 的「上游同步系列」小节，
+「等待前置」，与门禁面表现不同。需要门禁面结论时以 `kanban_get` / 认领报错为准；
+机制详见 vendored `plugins/dsh-kanban/docs/local-changes.md` 的「上游同步系列」小节，
 以及本仓 `src/skill/skill-content.ts` 的 4.11.0 节（两层探测判据与关闭态处置）。
 
 ### kanban_plan_check（只读）
@@ -132,7 +132,7 @@ status ∈ {in_review, done}`（前置不存在视为不满足，status 报 `mis
 ### kanban_schedule_run（写）
 
 为目标卡生成一张**看板模式定时执行卡**。写路径只走 `boardService.createTask`（即
-dsh-taskboard 2/6 定稿的 task-writer），**绝不复制第二份建卡逻辑**。
+dsh-kanban 2/6 定稿的 task-writer），**绝不复制第二份建卡逻辑**。
 
 | 参数         | 类型            | 说明                                                               |
 | ------------ | --------------- | ------------------------------------------------------------------ |
@@ -145,14 +145,14 @@ dsh-taskboard 2/6 定稿的 task-writer），**绝不复制第二份建卡逻辑
 
 生成卡固定形状：`status='todo'`、`urgency='normal'`、`execution={mode:'scheduled', cron|runAt}`、
 `presetId='kanban-mode'`（**写死**）、`blockedBy=[targetTaskId]`（依赖总开关开启时生效，
-dsh-taskboard 0.10.1 起看板设置可关；关闭期间传参被静默丢弃，顺序兜底靠下方 prompt 纪律）、
+上游 dsh-taskboard v0.10.1 起看板设置可关；关闭期间传参被静默丢弃，顺序兜底靠下方 prompt 纪律）、
 checklist 留空；description 写明「这是看板模式定时执行卡，负责在触发时执行目标卡 <id>」+
 无人值守/非高峰期用途说明 + 已知限制；返回生成卡的 `{id, title, status, execution, presetId, blockedBy}`。
 
-prompt 内置执行纪律模板（写死在工具内）：执行会话先 `taskboard_get` 目标卡 → 目标卡不在
-todo/in_progress 或 dependency_blocked（**前置未满足则立即停止**，`taskboard_comment_add`
+prompt 内置执行纪律模板（写死在工具内）：执行会话先 `kanban_get` 目标卡 → 目标卡不在
+todo/in_progress 或 dependency_blocked（**前置未满足则立即停止**，`kanban_comment_add`
 记录原因，不得强行执行）→ 否则用 `kanban_ready_cards` 确认可执行后按目标卡 prompt 执行 →
-自验 → `taskboard_execution_report`（失败改 `taskboard_comment_add` 归档）→ 移 `in_review`；
+自验 → `kanban_execution_report`（失败改 `kanban_comment_add` 归档）→ 移 `in_review`；
 **严禁自行移到 done**（done 是用户确认动作）。
 
 **presetId 为什么写死 kanban-mode**：定时卡触发时的执行会话按 `presetId` 决定预设；部署
@@ -177,7 +177,7 @@ todo/in_progress 或 dependency_blocked（**前置未满足则立即停止**，`
 叙述管线细节**，只写「怎么用」与「已知坑」；可复制的卡片模板与冲突处理脚本见
 [docs/harvest-workflow.md](docs/harvest-workflow.md)。
 
-工具：`taskboard_harvest`（`plan` / `apply` 两态，幂等续跑）。
+工具：`kanban_harvest`（`plan` / `apply` 两态，幂等续跑）。
 
 | 参数           | 类型                             | 说明                                                         |
 | -------------- | -------------------------------- | ------------------------------------------------------------ |
@@ -191,7 +191,7 @@ todo/in_progress 或 dependency_blocked（**前置未满足则立即停止**，`
 
 | 触发              | 机制                                                                      | 自动化程度                                                   |
 | ----------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| **T1 会话内直呼** | 在项目会话里直接调 `taskboard_harvest`（先 `plan` 看清差异，再 `apply`）  | 半自动（人发起）                                             |
+| **T1 会话内直呼** | 在项目会话里直接调 `kanban_harvest`（先 `plan` 看清差异，再 `apply`）     | 半自动（人发起）                                             |
 | **T2 下游收割卡** | 任务卡 done → 收割卡 `blockedBy` 满足 → 认领或 cron 触发 → prompt 调工具  | 近自动（依赖门禁 + 调度器 tick；依赖总开关开启时门禁才生效） |
 | **T3 done 钩子**  | 验收联动 watcher（进程内轮询台账 `revision`，done → 直合 / 冲突留痕交人） | 自动（**已落地**）                                           |
 
@@ -203,7 +203,7 @@ todo/in_progress 或 dependency_blocked（**前置未满足则立即停止**，`
 - **T3**（**已落地**）：验收联动 watcher——进程内轮询台账 `revision`，发现卡片**进入**
   `done` 就自动收割：无冲突直合并并删检出 + 删分支；有冲突则**不动 git**，只在本卡写
   结构化留痕评论（冲突文件 / 类型 / 建议 / 续跑命令），由人在原卡会话或任意会话里让
-  agent 跑 `taskboard_harvest apply` 续跑，或手动按指引处理——**默认不再自动建收割卡**；
+  agent 跑 `kanban_harvest apply` 续跑，或手动按指引处理——**默认不再自动建收割卡**；
   `canceled` 则先留痕分支 tip 与脏文件清单，再强制删除检出与分支（不可逆）。可用
   `DSH_HARVEST_WATCH=off|0|false` 关闭、用 `DSH_HARVEST_WATCH_INTERVAL_MS` 调整轮询
   间隔（默认 800ms）；要恢复「冲突自动建收割执行卡」的旧行为，设
@@ -219,7 +219,7 @@ todo/in_progress 或 dependency_blocked（**前置未满足则立即停止**，`
   "blockedBy": ["<被收割的任务卡 id>"],
   "presetId": "kanban-mode",
   "execution": { "mode": "claim" },
-  "prompt": "先 taskboard_get 确认前置任务 <被收割的任务卡 id> 的 status==='done'，否则停手并报告（依赖门禁把 in_review 也算满足，不能只信门禁）。确认 done 后调用 taskboard_harvest(taskId='<被收割的任务卡 id>', mode='apply')；遇冲突先列 conflict.files 与 suggestions 的结构化清单，再用 ask_user_question 问「AI 解决 / 手动解决」。自验 → taskboard_execution_report → 评论留痕 → 置 in_review，永不自行置 done。"
+  "prompt": "先 kanban_get 确认前置任务 <被收割的任务卡 id> 的 status==='done'，否则停手并报告（依赖门禁把 in_review 也算满足，不能只信门禁）。确认 done 后调用 kanban_harvest(taskId='<被收割的任务卡 id>', mode='apply')；遇冲突先列 conflict.files 与 suggestions 的结构化清单，再用 ask_user_question 问「AI 解决 / 手动解决」。自验 → kanban_execution_report → 评论留痕 → 置 in_review，永不自行置 done。"
 }
 ```
 
@@ -234,7 +234,7 @@ todo/in_progress 或 dependency_blocked（**前置未满足则立即停止**，`
 ### 已知坑
 
 1. **依赖门禁把 `in_review` 也算「前置已满足」**：T2 收割卡会在前置还停在待验收时
-   就被放行。所以 prompt **必须**显式要求先 `taskboard_get` 确认前置 `status==='done'`，
+   就被放行。所以 prompt **必须**显式要求先 `kanban_get` 确认前置 `status==='done'`，
    否则停手——这是纪律，不能指望门禁。
 2. **主区脏 → 拒绝，不擅动**：主区有未提交改动时工具直接拒绝收割并列出脏文件，
    绝不替人 `stash` / `clean` / `reset`。自己收拾干净再重试。
@@ -248,11 +248,11 @@ todo/in_progress 或 dependency_blocked（**前置未满足则立即停止**，`
    「AI 解决 / 手动解决」；AI 解决后仍冲突，最多再问一轮，仍冲突就停手交人。
 6. **目标分支默认 = 收割时主区当前分支**：要合到别的分支必须显式传 `targetBranch`
    （且 ≠ 任务分支）；主区处于 detached HEAD 时工具会直接拒绝，要显式指定。
-7. **不要在预设里挂 dsh-taskboard 插件行**：收割工具与本包另外三个工具一样经
-   `ctx.get('dsh-taskboard')` **软读**板服务，缺席时报可操作错误（提示安装
-   `@zhidal/dsh-taskboard`）而非静默失败；预设里再挂 dsh-taskboard 行会重复注册同名
+7. **不要在预设里挂 dsh-kanban 插件行**：收割工具与本包另外三个工具一样经
+   `ctx.get('dsh-kanban')` **软读**板服务，缺席时报可操作错误（提示安装
+   `@zhidal/dsh-kanban`）而非静默失败；预设里再挂 dsh-kanban 行会重复注册同名
    工具并实例化第二套 SchedulerService（见「限制与红线」第 1 条）。
-8. **依赖总开关关闭时 `blockedBy` 静默不生效**（dsh-taskboard 0.10.1 起）：看板设置
+8. **依赖总开关关闭时 `blockedBy` 静默不生效**（上游 dsh-taskboard v0.10.1 起）：看板设置
    「启用任务依赖」被用户显式关闭期间，建收割卡传的 `blockedBy` 会被静默丢弃、门禁不拦，
    T2 的「近自动」就只剩 prompt 纪律兜底——顺序要靠模板里「显式确认 `status==='done'`」
    的纪律（这也是它无论如何都要保留的原因）。本仓 vendored 版把总开关缺省钉为开启
@@ -276,12 +276,12 @@ pnpm dsh plugin --profile test add link:<仓库绝对路径>/plugins/dsh-kanban-
 
 ## 限制与红线
 
-1. **预设内绝不挂 dsh-taskboard 行。** 宿主根层已经注册了 `taskboard_*` 工具；预设里再挂同一个插件
+1. **预设内绝不挂 dsh-kanban 行。** 宿主根层已经注册了 `kanban_*` 工具；预设里再挂同一个插件
    会在该作用域再注册一套同名工具（遮蔽根层工具），并额外实例化**第二套 SchedulerService**
    → 定时卡被重复执行。单测与构建脚本都对这条红线做了断言。
 2. **服务缺失时降级不崩。** `agentPresets` / `systemPrompt` / `tools` 服务缺失时插件只
    `console.warn` 后返回/跳过对应注册，不抛异常影响宿主启动；三块注册互不连累。
-   dsh-taskboard 板服务缺失时四个工具抛可操作错误（提示安装 @zhidal/dsh-taskboard）。
+   dsh-kanban 板服务缺失时四个工具抛可操作错误（提示安装 @zhidal/dsh-kanban）。
 3. **编程式注册与声明式预设行互斥。** 宿主注册表对重复 id 直接抛 `Duplicate agent preset: <id>`，
    所以 `cordis.patch.yml` 里**只插插件行，不插预设行**。
 4. **宿主服务用本地窄接口声明**，不 import 宿主 `@deepseek-ai/*` 运行时包——构建产物零
@@ -292,7 +292,7 @@ pnpm dsh plugin --profile test add link:<仓库绝对路径>/plugins/dsh-kanban-
    `dsh-subagent-claude-code`，均为 npm 限定发布）由用户装在宿主 profile 层；预设里
    若挂 provider 行会与宿主重复注册或在未安装时让整份预设加载失败。未安装时两行
    工具静默不挂载（官方语义），详见 [docs/official-subagent.md](docs/official-subagent.md)。
-7. **`engines.dsh` 取 `>=0.2.2-rc.3`（与 @zhidal/dsh-taskboard 一致）。** 宿主低于该版本时安装会被
+7. **`engines.dsh` 取 `>=0.2.2-rc.3`（与 @zhidal/dsh-kanban 一致）。** 宿主低于该版本时安装会被
    dsh 兼容性守卫直接拒绝并自动回滚（实测：dsh 0.2.1-rc.2 上 `plugin add` 报
    `installation rejected: … requirements {"engines.dsh":">=0.2.2-rc.3"}`）；降级运行需走
    `dsh plugin allow-version` 显式豁免，不建议。
@@ -343,7 +343,7 @@ plugins/dsh-kanban-mode/
 │   └── tools/
 │       ├── board-contract.ts   # BoardServiceContract 窄接口 + 软读取 + 依赖判定（照上游口径）
 │       ├── define-tool.ts      # 本地工具规格垫片（照 vendored sdk 结构兼容重实现）
-│       ├── harvest.ts          # taskboard_harvest（收割工具）
+│       ├── harvest.ts          # kanban_harvest（收割工具）
 │       ├── ready-cards.ts      # kanban_ready_cards（只读盘点）
 │       ├── plan-check.ts       # kanban_plan_check（只读五类校验）
 │       ├── schedule-run.ts     # kanban_schedule_run（写：生成定时执行卡）

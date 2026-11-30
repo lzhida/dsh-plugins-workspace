@@ -15,7 +15,7 @@
  * 1. **content-type 栅栏**：跨站简单请求（如 text/plain）无法设置
  *    application/json，浏览器也不会为它发预检——据此挡掉「诱使本机宿主把
  *    真实 apiKey 以 Bearer 头发往攻击者 baseUrl」的跨站表单/图片类攻击
- *    （先例：dsh-taskboard/src/host/routes.ts 的 CSRF fence）。
+ *    （先例：dsh-kanban/src/host/routes.ts 的 CSRF fence）。
  * 2. **Origin 同源校验**：带 Origin 头的请求必须与 Host 同源。
  * 3. **跨主机不继承凭据**：草稿 baseUrl 与已保存 baseUrl 不同主机时，
  *    **不继承**已保存的 apiKey（必须随草稿显式提供），避免把真实密钥发往
@@ -221,7 +221,7 @@ export function createVerifyRouteHandler(
       send(405, { ok: false, reason: 'method not allowed' });
       return;
     }
-    // CSRF 栅栏：跨站简单请求无法设置 application/json（先例 dsh-taskboard）。
+    // CSRF 栅栏：跨站简单请求无法设置 application/json（先例 dsh-kanban）。
     const contentType = String(req.headers['content-type'] ?? '');
     if (!contentType.toLowerCase().startsWith('application/json')) {
       send(415, {

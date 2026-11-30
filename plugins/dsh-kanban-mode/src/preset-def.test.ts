@@ -78,14 +78,20 @@ describe('dsh-kanban-mode 预设定义', () => {
     expect(last.name).toBe('@zhidal/dsh-kanban-mode/board-context');
   });
 
-  it('行集内不得出现指向 dsh-taskboard 的行', () => {
+  it('行集内不得出现指向 dsh-kanban 的行', () => {
     const rows = buildKanbanPresetConfig().plugins;
+    // 基座看板包身份判定：新包名 dsh-kanban 用负向断言排除本包自身的
+    // dsh-kanban-mode / @zhidal/dsh-kanban-mode/* 行；旧包名 dsh-taskboard
+    // 一并防回流（与上游同名包双装会遮蔽根层 kanban_* 工具）。
+    const pointsAtBoardPackage = (value: string) =>
+      /dsh-kanban(?!-mode)/i.test(value) || /dsh-taskboard/i.test(value);
     const offenders = rows.filter(
-      (row) => /taskboard/i.test(row.id ?? '') || /taskboard/i.test(row.name),
+      (row) =>
+        pointsAtBoardPackage(row.id ?? '') || pointsAtBoardPackage(row.name),
     );
     expect(offenders).toEqual([]);
-    expect(JSON.stringify(rows)).not.toContain('@zhidal/dsh-taskboard');
-    expect(JSON.stringify(rows)).not.toContain("'dsh-taskboard'");
+    expect(JSON.stringify(rows)).not.toMatch(/@zhidal\/dsh-kanban(?!-mode)/);
+    expect(JSON.stringify(rows)).not.toMatch(/'dsh-kanban(?!-mode)'/);
   });
 
   it('delegation 组内行序锁定官方可选子代理两行的位置', () => {

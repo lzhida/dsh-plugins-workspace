@@ -198,7 +198,7 @@ git log --all --grep=<关键词>                        # 按关键词找并入 
 2. **数据通道（面板要从宿主侧拿数据）**——两条可执行路径，任选：
    - **host 半区同源 HTTP 路由**：host 侧 `ctx.inject(['webServer'])` → `ctx.webServer.register({ kind: 'prefix' | 'exact', path, handler })`，`handler` 是 node http 的 `(req, res)`；客户端直接 `fetch` 同源路径。可再配 SSE（hello 事件 + 心跳）做推送。
    - **命令桥接**：`ctx.remote.commands.execute()` 调宿主服务方法（一次实现、两处调用）。
-   - 参考实例：`dsh-mnemon`（面板注册形态）、`dsh-taskboard`（host 半区 `/dsh-taskboard/*` 路由 + 客户端 fetch）。
+   - 参考实例：`dsh-mnemon`（面板注册形态）、`dsh-kanban`（host 半区 `/dsh-kanban/*` 路由 + 客户端 fetch）。
 3. **样式**：只用 `--dsw-alias-*` token；**不用 iframe**；文案走 `dict.ts` 双语字典。
 4. **数据来源**：复用宿主已有能力（如 `AnytypeClient.probeDesktop()`，2s 超时），**不新造重复的探测逻辑**。
 
@@ -399,14 +399,14 @@ pnpm test
 4. **提交后复核**：`git branch --show-current` / `git log -1 --format='%h %s'` / `git status --short`（应为**空**）；
 5. **不执行 `git push`**——push、force-push、rebase 已推送历史一律留给用户。
 
-### 10. 看板交接（taskboard）
+### 10. 看板交接（kanban）
 
 插件改动落在看板卡上时，按状态机走：
 
-1. `taskboard_get` 读状态与评论（评论视为最新需求；卡若被系统退回 `todo`，先 `move(ifVersion=…, in_progress)` 重新置为进行中再动手）；
-2. 实现并自验 → `taskboard_execution_report` 提交结构化报告（摘要 / 改动文件 / 自验 / 风险）→ `taskboard_comment_add` 留补充细节；
-3. `taskboard_checklist` **逐项**勾选验收清单，**每项 note 必须含真实命令/输出证据**（文件路径、行号、命令输出摘要）。**每勾一次卡版本 +1**，下一次必须用上一条返回的**新 ifVersion**（串行推进，不要并发勾）；
-4. 全部勾完 `taskboard_move` 到 **in_review**；
+1. `kanban_get` 读状态与评论（评论视为最新需求；卡若被系统退回 `todo`，先 `move(ifVersion=…, in_progress)` 重新置为进行中再动手）；
+2. 实现并自验 → `kanban_execution_report` 提交结构化报告（摘要 / 改动文件 / 自验 / 风险）→ `kanban_comment_add` 留补充细节；
+3. `kanban_checklist` **逐项**勾选验收清单，**每项 note 必须含真实命令/输出证据**（文件路径、行号、命令输出摘要）。**每勾一次卡版本 +1**，下一次必须用上一条返回的**新 ifVersion**（串行推进，不要并发勾）；
+4. 全部勾完 `kanban_move` 到 **in_review**；
 5. **绝不自行移 done**——那是用户的确认动作；清单全勾也不等于完成。`backlog` 任务属未授权执行。
 
 ## Pitfalls
