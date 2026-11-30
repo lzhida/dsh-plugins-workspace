@@ -262,13 +262,19 @@ describe('dsh-kanban 改名迁移层', () => {
     expect(rewriteLegacyAssetUrls(asDirectory)).toBe(false);
   });
 
-  it('附件前缀改写遇写盘失败（文件只读）：只告警不抛错，原内容不变且不留临时文件', () => {
+  it('附件前缀改写遇写盘失败（按平台注入只读约束）：只告警不抛错，原内容不变且不留临时文件', () => {
     const ledgerPath = join(workspace, LEDGER);
     const original = JSON.stringify({
       tasks: [{ description: `![图](${LEGACY_ASSET_URL_PREFIX}abc.png)` }],
     });
     writeFileSync(ledgerPath, original, 'utf8');
-    chmodSync(ledgerPath, 0o444);
+    // 写盘失败的注入手段因平台而异：
+    // - Windows：目标文件只读（0o444）→ writeFileAtomic 的 renameSync 覆盖失败（EPERM）；
+    // - POSIX：rename 只检查父目录写权限，文件自身的只读位拦不住覆盖 → 锁父目录，
+    //   让 writeFileAtomic 写临时文件一步失败（EACCES）。
+    const isWindows = process.platform === 'win32';
+    const guard = isWindows ? ledgerPath : workspace;
+    chmodSync(guard, isWindows ? 0o444 : 0o555);
     try {
       expect(rewriteLegacyAssetUrls(ledgerPath)).toBe(false);
       expect(readFileSync(ledgerPath, 'utf8')).toBe(original);
@@ -276,7 +282,7 @@ describe('dsh-kanban 改名迁移层', () => {
         readdirSync(workspace).filter((name) => name.endsWith('.tmp')),
       ).toEqual([]);
     } finally {
-      chmodSync(ledgerPath, 0o666);
+      chmodSync(guard, isWindows ? 0o666 : 0o755);
     }
   });
 
