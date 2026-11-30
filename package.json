@@ -18,7 +18,7 @@
     "changeset:version": "changeset version",
     "changeset:publish": "changeset publish",
     "release": "jiti scripts/pkg-release.ts",
-    "prepare": "lefthook install"
+    "prepare": "lefthook install || exit 0"
   },
   "lint-staged": {
     "*.{js,mjs,ts}": [
