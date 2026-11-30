@@ -41,6 +41,39 @@ pnpm dsh --profile <profile> plugin add link:<仓库绝对路径>/plugins/dsh-ka
 
 插件行由本包的 `cordis.patch.yml` 提供（行 id `dsh-kanban`）。⚠️ 行 id 已不再与上游一致：**同一 profile 严禁同时安装本包与上游官方 npm 包 `dsh-taskboard`**——两者行 id 不同、互不去重，同装会出现双调度器（定时卡重复执行）与双看板面板。浏览器半区由 `package.json` 的 `dsh.client` 声明加载。
 
+### git 安装（monorepo 子目录）
+
+```sh
+pnpm dsh --profile <profile> plugin add "github:lzhida/dsh-plugins-workspace#<ref>&path:plugins/dsh-kanban"
+```
+
+`&path:` 是 pnpm 安装 git monorepo 子目录的标准语法，`#<ref>` 可用 `dev` / `main` / commit sha（**本包改名后的代码只在 `dev`，`main` 尚无本包**）。
+
+首次安装会被 pnpm 的构建脚本闸门拦下：
+
+```
+[ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED] Failed to prepare git-hosted package ... : "@zhidal/dsh-kanban@0.1.0" needs to execute build scripts but is not in the "allowBuilds" allowlist.
+```
+
+把宿主打印的键抄进**消费 profile 的 `pnpm-workspace.yaml`**（`@` 开头的键务必加 YAML 引号），并固定加一行 `esbuild: true`：
+
+```yaml
+allowBuilds:
+  '@zhidal/dsh-kanban@https://codeload.github.com/lzhida/dsh-plugins-workspace/tar.gz/<40位sha>#path:plugins/dsh-kanban': true
+  '@zhidal/dsh-kanban-mode@https://codeload.github.com/lzhida/dsh-plugins-workspace/tar.gz/<40位sha>#path:plugins/dsh-kanban-mode': true
+  esbuild: true
+```
+
+要点：
+
+- **每个包各一个键**，键里的包名段必须是该包自己的 `@zhidal/…` 名（写错包名会被 pnpm 直接拒，报 `not in the allowBuilds allowlist`）；第二个键是「看板模式」插件 `@zhidal/dsh-kanban-mode`（该包为 private，只能 git 或 link 装）。
+- **sha 段是 40 位完整 commit sha**，随远端提交变化——每次更新远端提交后都要把两个键的 sha 一起改掉，否则装到的是旧提交。
+- 键内含 `#` 与 URL，须用 YAML 引号包裹；`pnpm` 打印的示例漏了引号，照抄会得到 `bad indentation of a mapping entry`。
+- 仓库根 `prepare` 已改为 `lefthook install || exit 0`：git 安装时 pnpm 会在**无 `.git` 的解包目录**里跑嵌套 `pnpm install`，`lefthook install` 在那里必然报 `fatal: not a git repository` 并中断整条安装。
+- 聚合包 `@zhidal/dsh-kanban-bundle` **无法 git 安装**：它的依赖写成 `workspace:*`，git / npm / tarball 都无法解析，只能 `link:` 本地装。
+
+实测（2026-11-30，DSH 0.2.2-rc.1 + 隔离 profile）：基座包与 `@zhidal/dsh-kanban-mode` 的 git 安装均通过，`dist/index.js` / `dist/invariant.js` / `dist/client/index.js` 就位；实例加载、十个工具、Web 面板与旧数据文件迁移全部正常。
+
 ## 数据文件迁移（品牌统一改名）
 
 本包落仓时曾名 `@zhidal/dsh-taskboard`，任务台账与引导文件随之由 `dsh-taskboard` 改名 `dsh-kanban`。插件启动时自动迁移旧数据文件：**旧文件存在且新文件不存在时逐项 rename；新文件已存在则两者都不动（防覆盖）；发生迁移时日志给出提示；重复启动幂等**。
