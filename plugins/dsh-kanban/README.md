@@ -74,17 +74,21 @@ allowBuilds:
 
 实测（2026-11-30，DSH 0.2.2-rc.1 + 隔离 profile）：基座包与 `@zhidal/dsh-kanban-mode` 的 git 安装均通过，`dist/index.js` / `dist/invariant.js` / `dist/client/index.js` 就位；实例加载、十个工具、Web 面板与旧数据文件迁移全部正常。
 
-## 数据文件迁移（品牌统一改名）
+## 数据文件位置（插件专属目录）
 
-本包落仓时曾名 `@zhidal/dsh-taskboard`，任务台账与引导文件随之由 `dsh-taskboard` 改名 `dsh-kanban`。插件启动时自动迁移旧数据文件：**旧文件存在且新文件不存在时逐项 rename；新文件已存在则两者都不动（防覆盖）；发生迁移时日志给出提示；重复启动幂等**。
+本插件的全部配置与数据归拢在 `DSH_HOME` 下的专属目录 **`~/.dsh/plugins/dsh-kanban/`**，不与上游官方包（数据散在 `~/.dsh/` 根部）共用任何路径：
 
-| 旧文件                                      | 新文件                              |
-| ------------------------------------------- | ----------------------------------- |
-| 插件数据目录 `dsh-taskboard.json`           | `dsh-kanban.json`                   |
-| 插件数据目录 `dsh-taskboard-templates.json` | `dsh-kanban-templates.json`         |
-| 插件数据目录 `dsh-taskboard-assets/`        | `dsh-kanban-assets/`                |
-| `DSH_HOME/dsh-taskboard-storage.json`       | `DSH_HOME/dsh-kanban-storage.json`  |
-| `DSH_HOME/dsh-taskboard-external.json`      | `DSH_HOME/dsh-kanban-external.json` |
+| 内容                 | 位置                                                  |
+| -------------------- | ----------------------------------------------------- |
+| 任务台账             | `~/.dsh/plugins/dsh-kanban/dsh-kanban.json`           |
+| 任务模板             | `~/.dsh/plugins/dsh-kanban/dsh-kanban-templates.json` |
+| 附件（内容哈希寻址） | `~/.dsh/plugins/dsh-kanban/dsh-kanban-assets/`        |
+| 存储位置引导文件     | `~/.dsh/plugins/dsh-kanban/dsh-kanban-storage.json`   |
+| 外部同步配置         | `~/.dsh/plugins/dsh-kanban/dsh-kanban-external.json`  |
+
+- 首次启动时自动把**旧默认位置（`~/.dsh/` 根部）**的本插件自有文件搬入专属目录；目标同名已存在则保留两边并告警（防覆盖），搬迁失败只告警不阻断启动，重复启动幂等。
+- 旧版官方包的 `dsh-taskboard*` 文件永不被本插件读取、改名或改写——两包可在同一 `DSH_HOME` 下并存（但同一 dsh profile 内仍严禁双装，见安装节的行 id 警告）。
+- 存储位置引导文件仍支持自定义数据目录（看板设置页可改）：显式配置的自定义目录优先于默认专属目录，其内容不会被搬迁触碰。
 
 ## 已知限制
 

@@ -3,7 +3,7 @@
 # 配套清单见 docs/local-patches.json；未在此列出的上游文件必须与 docs/upstream-sha256.txt 逐字一致。
 
 64a5b064aae00fccdfcab4fc0940fba2ba560b58148617ffb9848d187a7a0876  host/tools.ts
-4b0640ad2099d1d44266d4505e887ff85fac5bbc42a145bd8a570ae0fd7bbeb9  index.ts
+be579b2f066de2876407c81d91299157d4330e39e0efb93ac0cc09a5ef8919a1  index.ts
 1c663ce8e83fab089b00766e7d2185b741a8b003249b1520789f3a5c62d46bd5  host/git.ts
 26b7e56492247e646878bc66fcb1e0b64887efc7a4796868d5b2ba84dca5032d  host/isolation.ts
 110ed21c9f193ffd4ca2f14529f79a88f404c53618adb9186382a8d2446c3c3a  host/execution.ts

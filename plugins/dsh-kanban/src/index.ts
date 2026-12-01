@@ -40,7 +40,7 @@ import { ERR, ToolError, registerTaskboardTools, workspaceFace, type WorkspaceFa
 import { AssetStore } from './host/assets.ts'
 import { STORAGE_CONFIG_FILE, StorageCoordinator } from './host/storage.ts'
 import { createBoardService } from './local/board-service.ts'
-import { migrateLegacyDataFiles, migrateLegacyHomeFiles } from './local/legacy-rename-migrate.ts'
+import { PLUGIN_HOME_SEGMENTS, relocateRootDataFiles, relocateRootHomeFiles } from './local/data-relocate.ts'
 
 /** Ledger file name under the active taskboard data directory. */
 export const LEDGER_FILE = 'dsh-kanban.json'
@@ -65,26 +65,32 @@ export const inject = ['tools', 'systemPrompt']
  * @param ctx - the plugin context (tools + systemPrompt injected).
  */
 export function apply(ctx: Context): void {
-  // Rename migration, phase 1 (DSH_HOME): the legacy storage-location config
-  // records the user's custom data directory. It MUST be renamed before the
-  // coordinator reads it, otherwise the new code silently falls back to the
-  // default directory and the board looks empty.
-  migrateLegacyHomeFiles({
+  // Relocation, phase A: the plugin's OWN root-level boot/config files move
+  // into the plugin-private directory BEFORE the coordinator reads them, so
+  // a custom data directory recorded by an older build keeps working. Legacy
+  // upstream files (dsh-taskboard*) are never touched — see data-relocate.ts.
+  const pluginHome = dshHomePath(PLUGIN_HOME_SEGMENTS)
+  relocateRootHomeFiles({
     homeDirectory: dshHomePath(),
+    pluginDirectoryName: PLUGIN_HOME_SEGMENTS,
     storageConfigName: STORAGE_CONFIG_FILE,
     externalConfigName: EXTERNAL_CONFIG_FILE,
   })
   const storage = new StorageCoordinator({
-    defaultDirectory: dshHomePath(),
-    configFile: dshHomePath(STORAGE_CONFIG_FILE),
+    defaultDirectory: pluginHome,
+    configFile: dshHomePath(PLUGIN_HOME_SEGMENTS, STORAGE_CONFIG_FILE),
     ledgerName: LEDGER_FILE,
     templatesName: TEMPLATES_FILE,
     assetsName: ASSETS_DIR,
   })
-  // Rename migration, phase 2 (data directory): resolved AFTER the directory
-  // is known and BEFORE the first read, so the ledger keeps its old asset
-  // links only long enough to have them rewritten in place.
-  migrateLegacyDataFiles({
+  // Relocation, phase B: resolved AFTER the directory is known and BEFORE
+  // the first read, so data from the old default location (the home root)
+  // lands in the plugin-private directory on the first boot of this build.
+  // A user-configured custom directory is honored as-is and the root files
+  // stay untouched in that case.
+  relocateRootDataFiles({
+    homeDirectory: dshHomePath(),
+    pluginDirectoryName: PLUGIN_HOME_SEGMENTS,
     dataDirectory: storage.directory(),
     ledgerName: LEDGER_FILE,
     templatesName: TEMPLATES_FILE,
@@ -343,7 +349,7 @@ export function apply(ctx: Context): void {
 
       // /dsh-kanban routes (the run action reaches the execution service).
       const externalSync = new ExternalSyncService({
-        file: dshHomePath(EXTERNAL_CONFIG_FILE), store,
+        file: dshHomePath(PLUGIN_HOME_SEGMENTS, EXTERNAL_CONFIG_FILE), store,
         workspaceExists: id => workspaces.get(id) !== undefined,
         registry: createBuiltinProviders(),
       })
