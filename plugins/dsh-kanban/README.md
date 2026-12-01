@@ -1,6 +1,6 @@
 # @zhidal/dsh-kanban
 
-上游 [cloader/dsh-taskboard](https://github.com/cloader/dsh-taskboard) v0.10.1（Apache-2.0）的 vendored 深度改造版（**品牌 fork**：包名 / 行 id / 服务名 / 工具名 / 数据文件名统一为 `dsh-kanban`）——把第三方任务看板插件收进本 monorepo，与「看板模式」插件（`@zhidal/dsh-kanban-mode`）用 bundle 组合发布。
+源自 [cloader/dsh-taskboard](https://github.com/cloader/dsh-taskboard) v0.10.1（Apache-2.0），**已与上游脱钩、独立演进**（2026-12-01 起：不跟随上游版本，上游仓库仅作历史参考；品牌统一为 `dsh-kanban`：包名 / 行 id / 服务名 / 工具名 / 数据文件名）——宿主权威任务看板插件，与「看板模式」插件（`@zhidal/dsh-kanban-mode`）用 bundle 组合发布。
 
 ## 它是什么
 
@@ -14,9 +14,11 @@
 - **执行面**：任务级模型、任务级 agent 预设（`presetId`）、任务级权限、**官方 worktree 隔离**（软依赖 `@deepseek-ai/dsh-experimental-worktree` 的 `ctx.worktrees` 服务；默认分支 `task/<标题>+<任务ID>`）。
 - **定时调度**：宿主侧 cron；错过窗口不补跑（一次性卡回退为认领模式，周期卡保留后续窗口）；并发上限默认 3。
 
-## 与上游的差异
+## 上游来源与脱钩声明
 
-上游 `src/` 下共 63 个文件，**47 个逐字一致**（`docs/upstream-sha256.txt` 存有逐文件 SHA256 清单，契约测试逐项核对），本地扩展集中在 `src/local/`。**本包有意改动了 16 个上游文件**——worktree 隔离改用官方服务（见下节）、依赖总开关缺省开启（见「依赖总开关」条），所有改动逐条登记在 [`docs/local-patches.json`](./docs/local-patches.json)（文件 + 上游原始 sha256 + 理由），当前本地哈希见 [`docs/local-sha256.txt`](./docs/local-sha256.txt)，逐条说明见 [`docs/local-changes.md`](./docs/local-changes.md)；许可与署名见 [`NOTICE.md`](./NOTICE.md) 与 [`LICENSE`](./LICENSE)。
+本包源码**源自**上游 `cloader/dsh-taskboard` **v0.10.1**（取自 npm 安装包 `dsh-taskboard@0.10.1` 的 `src/`，63 个文件；上游 README 英文原文存档于 [`docs/upstream-readme.md`](./docs/upstream-readme.md)）。**2026-12-01 起与上游正式脱钩、独立演进**：不再跟随上游版本、不做任何上游侧操作，上游仓库仅作历史参考读物。
+
+脱钩前本仓曾以「vendored 副本 + 逐字一致性契约」方式维护（上游原始哈希清单 [`docs/upstream-sha256.txt`](./docs/upstream-sha256.txt) 与本地哈希快照 [`docs/local-sha256.txt`](./docs/local-sha256.txt) 已**冻结为历史档案**，不再被测试引用）；本地扩展集中在 `src/local/`，历史改动逐条登记在 [`docs/local-patches.json`](./docs/local-patches.json) 与 [`docs/local-changes.md`](./docs/local-changes.md)（保留为历史台账，新改动不再要求逐项登记哈希）。许可与署名见 [`NOTICE.md`](./NOTICE.md) 与 [`LICENSE`](./LICENSE)。
 
 ## Worktree 隔离：改用官方服务（本仓本地改造）
 
@@ -96,7 +98,7 @@ allowBuilds:
 - **官方服务为单仓库**：工作区含多个 git 仓库时，只有根仓库获得隔离检出；上游的多仓整区镜像已禁用（历史多仓分支记录仍可按仓合并）。
 - **官方回收挂在会话归档**：任务完成/取消本身不回收检出；检出与分支需在任务详情页手动删除，或在会话归档后由官方服务回收（检出有未提交修改时官方保留并仅告警）。
 - **重跑不再重置基线**：官方服务拒绝覆盖既有分支，同一任务重跑优先续用存活检出（见上节）。
-- 上游测试未随 npm 包发布，本仓 vendored 副本零上游测试；行为回归由本仓契约测试与实机 e2e 覆盖。
+- 上游测试未随 npm 包发布，本仓副本零上游测试；行为回归由本仓测试（构建/产物契约纪律断言）与实机 e2e 覆盖。
 - `engines.node` 取 `>=22.18`：源码实测未用 Node 24 专属 API，但构建脚本 `node scripts/build.ts` 依赖 Node 原生 type-stripping（22.18 起默认开启），而 `prepare`/`prepack` 会触发构建——**构建下限即安装下限**。
 - `engines.dsh` 取 `>=0.2.2-rc.3`（对齐上游 README 建议）；宿主桌面运行时 0.2.2-rc.5 满足。**宿主低于该版本时安装会被 dsh 兼容性守卫直接拒绝并自动回滚**（实测：dsh 0.2.1-rc.2 上 `plugin add` 报 `installation rejected: Plugin @zhidal/dsh-kanban@0.1.0 is incompatible with dsh 0.2.1-rc.2: requirements {"engines.dsh":">=0.2.2-rc.3"}`）；降级运行需走 `dsh plugin allow-version` 显式豁免，不建议。
 - 发布 tarball 不含 `tsconfig.json`（其 `extends` 指向仓库根配置，tarball 内不存在），tarball 内跑不了 `npm run typecheck`；**构建不受影响**——构建脚本已固定 `absWorkingDir` 并内联 `tsconfigRaw`，实测在无 tsconfig 环境下重建可得到与工作区字节一致的产物。

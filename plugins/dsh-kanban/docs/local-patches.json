@@ -47,7 +47,7 @@
     },
     "client/board/TaskBoard.tsx": {
       "upstreamSha256": "3f8a44f259f77c20e15fbf7c673283b6e607c71402938bde97fccdbd36c75049",
-      "reason": "看板官方集成系列 1/3 卡：⚙ 诊断面板的遗留 worktree 列表按路径展示（官方池目录名是分支名，不再显示任务号），清理按钮按路径提交；gitignore 建议文案由 .dsh-worktrees/ 改为 .agents/（官方池目录）。 改名系列 1/6 卡：模块注释改名；上游仓库链接（cloader/dsh-taskboard）逐字保留。"
+      "reason": "看板官方集成系列 1/3 卡：⚙ 诊断面板的遗留 worktree 列表按路径展示（官方池目录名是分支名，不再显示任务号），清理按钮按路径提交；gitignore 建议文案由 .dsh-worktrees/ 改为 .agents/（官方池目录）。 改名系列 1/6 卡：模块注释改名；上游仓库链接（cloader/dsh-taskboard）逐字保留。 上游脱钩系列 2/2 卡（2026-12-01）：与上游脱钩后，『上游事实引用逐字保留』的约束解除——面板版本号出口链接改指本 monorepo（github.com/lzhida/dsh-plugins-workspace，本包无独立仓库页），此为本条目的最后一条档案记录。"
     },
     "client/i18n/zh.ts": {
       "upstreamSha256": "e36ba901e3442c9479339adeabadece57ca42db05120f16f860603c6374221d3",

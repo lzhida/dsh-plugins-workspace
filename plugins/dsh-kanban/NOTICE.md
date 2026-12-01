@@ -14,9 +14,13 @@ This product includes software developed at
 
 ### Modifications
 
-本包是上游源码的 vendored 副本（`src/` 下 63 个文件，其中 47 个与上游逐字一致，
-16 个为有意改动并逐条登记），本仓在**构建与依赖口径**上做了适配，另加少量本地扩展。
-逐条改动与理由见 [`docs/local-changes.md`](./docs/local-changes.md)。
+本包源码源自上游的 vendored 副本（`src/` 下 63 个文件），本仓在**构建与依赖口径**上做了适配，
+另加少量本地扩展；历史改动与理由见 [`docs/local-changes.md`](./docs/local-changes.md)。
+
+> **脱钩声明（2026-12-01）**：自本日起本包与上游 cloader/dsh-taskboard 脱钩、独立演进——
+> 不再跟随上游版本，也不做任何上游侧操作；上游仓库仅作历史参考。上游来源与版本溯源
+> 信息（含 Apache-2.0 署名）作为**法律义务与历史事实**永久保留于本文件，不构成上游对
+> 本包的背书或持续关联。
 
 摘要：
 

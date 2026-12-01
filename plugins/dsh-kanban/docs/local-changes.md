@@ -1,5 +1,10 @@
 # 本地改动清单（vendored dsh-kanban，源自上游 dsh-taskboard）
 
+> **脱钩声明（2026-12-01）**：本包已与上游 cloader/dsh-taskboard 脱钩、独立演进，本清单
+> **冻结为历史台账**——既有登记内容原样保留，此后新改动不再要求逐项登记哈希（登记口径
+> 与新约定见 README「上游来源与脱钩声明」节；逐字一致性契约测试已于同日退役，
+> 见 `src/local/package-contract.test.ts` 头注释）。
+
 上游：[cloader/dsh-taskboard](https://github.com/cloader/dsh-taskboard) **v0.10.1**
 （取自本机 npm 安装包 `dsh-taskboard@0.10.1` 的 `src/`，Apache-2.0，Copyright 2026 cloader）。
 
