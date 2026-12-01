@@ -48,6 +48,7 @@ import {
 } from '../shared/protocol.ts'
 import { OFFICIAL_POOL_DIR } from '../local/official-worktree.ts'
 import { resolveIsolation, resolveTaskMode } from '../local/task-writer.ts'
+import { authorizeHttp } from '../local/http-key-auth.ts'
 import { type GitFace } from './git.ts'
 import { repoMainPath } from './isolation.ts'
 import { createRepoScanner, type RepoScanner } from './repos.ts'
@@ -123,6 +124,12 @@ export interface TaskboardRoutesOptions {
     presets?: CatalogPresetItem[]
     defaultPresetId?: string
   }>
+  /**
+   * Per-boot HTTP key (credential series 1/3). Every /dsh-kanban request and
+   * the SSE stream must present it (header `x-dsh-kanban-key` or `?key=`);
+   * the same key is exposed to the authenticated GUI via the tapIndex meta.
+   */
+  httpKey: string
 }
 
 /** Validate a template's task spec (routes-side, unknown → invalid_input). */
@@ -462,6 +469,21 @@ export function registerTaskboardRoutes(ctx: Context, options: TaskboardRoutesOp
     try {
       const url = new URL(req.url ?? '/', 'http://x')
       const pathname = url.pathname
+
+      // Key gate (credential series 1/3): every request must present the
+      // per-boot key (header or ?key=). Preflights pass and are answered
+      // with a bare 204 below — no CORS grant, so the real cross-site
+      // request still fails. The CSRF fence further down stays as-is.
+      const authorization = authorizeHttp(req, url, options.httpKey)
+      if (!authorization.ok) {
+        json(res, authorization.fail, authorization.status)
+        return
+      }
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204)
+        res.end()
+        return
+      }
 
       // ---------------------------------------------------------------- GET
       if (req.method === 'GET') {
@@ -1585,6 +1607,19 @@ export function registerTaskboardRoutes(ctx: Context, options: TaskboardRoutesOp
 
   const sse = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     try {
+      // Key gate (credential series 1/3): EventSource cannot set custom
+      // headers, so the client passes the key as `?key=` on the SSE URL.
+      const url = new URL(req.url ?? '/', 'http://x')
+      const authorization = authorizeHttp(req, url, options.httpKey)
+      if (!authorization.ok) {
+        json(res, authorization.fail, authorization.status)
+        return
+      }
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204)
+        res.end()
+        return
+      }
       await options.ready?.()
       await store.load()
     } catch (error) {

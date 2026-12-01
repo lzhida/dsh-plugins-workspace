@@ -22,6 +22,8 @@ export type ApiErrorCode =
   | 'version_conflict'
   | 'invalid_transition'
   | 'forbidden'
+  /** HTTP-key auth failure (credential series 1/3): 401 envelope. */
+  | 'unauthorized'
   | 'internal'
 
 /** Success envelope. */
