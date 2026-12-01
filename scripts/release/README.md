@@ -84,10 +84,23 @@ Release(notes = 包 CHANGELOG 版本段,见下):
   "Not recommended" 的那个直发勾选,保持不勾即可)。前置是一次性人工登记
   (2026-10-13 起):npmjs.com → `@zhidal/dsh-llm-fallback` 包页 → Settings →
   Trusted Publisher,登记 `lzhida/dsh-plugins-workspace` + workflow
-  `release.yml`。npm 自动生成 provenance attestation,无需 `--provenance`。
+  `release.yml`。npm 自动生成 provenance attestation,无需 `--provenance`;
+  注意 provenance 校验要求包 manifest 的 `repository.url` 与发布仓库一致
+  (2026-12-01 dsh-kanban-bundle@0.1.1 因缺 repository 字段被 E422 拒)。
   CI 固定 `--client npm-stage`(npm ≥ 11.5.1,Node 24 内置版满足),因 pnpm 11
   原生 publish 的 OIDC 在 CI 尚不可靠(见 pnpm/pnpm#11513)且 pnpm 无 stage
   子命令。
+- **workspace 协议依赖的暂存绕行(2026-12-01 起)**:npm 不认识 pnpm 的
+  `workspace:` 依赖协议,`npm stage publish` 会把 `workspace:*` 字面量原样
+  写进 registry manifest(同日 dsh-kanban-bundle@0.1.1 坏包实测,消费端安装
+  即失败)。publishForTag 在 npm-stage 客户端检测到包的
+  dependencies/peerDependencies/optionalDependencies 含 `workspace:` 前缀时
+  (devDependencies 不检测,不进消费端安装树),改为两步:`pnpm pack
+--pack-destination <临时目录>`(pnpm 解析协议为确切版本,并触发 prepack
+  构建)→ 对目录内唯一 `*.tgz` 执行 `npm stage publish <tarball>`。pack 未
+  产出 tarball 抛 `PACK_OUTPUT_MISSING`;Windows 本机执行时含空白路径参数按
+  cmd 语义加引号防 shell 分词(Node DEP0190)。本地 `pnpm publish` 无此问题
+  (pnpm 原生解析 workspace 协议),绕行仅作用于 npm-stage 客户端。
 - **凭证(备选:granular token)**:若临时退回 token 方案,`NPM_TOKEN` 必须是
   **Granular Access Token** 且创建时勾选 **Bypass 2FA**(npm 自 2025-12-09 起
   永久吊销经典 token;所有包默认强制 2FA,未勾 Bypass 2FA 的 token 发布时会被

@@ -22,6 +22,8 @@
  * 未发布,交由 npm 裁决);dry-run 全程不触网(版本探测一并跳过)。
  */
 import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ReleaseError, isSemver, parseSemver } from './core.ts';
 import type { WorkspacePackage } from './core.ts';
@@ -202,11 +204,46 @@ export type PublishRunner = (input: {
 }) => void;
 
 /**
+ * 包 manifest 的依赖面(dependencies / peerDependencies /
+ * optionalDependencies)中是否含 `workspace:` 协议依赖。devDependencies
+ * 不检测——它们不进消费端安装树,protocol 残留无害。
+ */
+export function hasWorkspaceProtocolDeps(manifestPath: string): boolean {
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
+    dependencies?: Record<string, string>;
+    peerDependencies?: Record<string, string>;
+    optionalDependencies?: Record<string, string>;
+  };
+  const ranges = [
+    ...Object.values(manifest.dependencies ?? {}),
+    ...Object.values(manifest.peerDependencies ?? {}),
+    ...Object.values(manifest.optionalDependencies ?? {}),
+  ];
+  return ranges.some((range) => range.startsWith('workspace:'));
+}
+
+/**
+ * Windows 下 `spawnSync(..., { shell: true })` 把 args 以空格直接拼接、
+ * 不做转义(Node DEP0190),含空白字符的路径参数(如临时目录里的 tarball
+ * 绝对路径)会被 shell 分词截断;cmd 语义下给含空白的参数包双引号即可
+ * 安全透传。非 Windows(或显式传入的 platform 非 win32)原样返回数组拷贝。
+ */
+export function quoteArgsForWin32Shell(
+  args: readonly string[],
+  platform: NodeJS.Platform = process.platform,
+): string[] {
+  if (platform !== 'win32') return [...args];
+  return args.map((arg) => (/\s/.test(arg) ? `"${arg}"` : arg));
+}
+
+/**
  * 默认发布执行器:在包目录下同步执行 `<command> publish ...`,stdio 直接
- * 透传(发布日志实时可见);非零退出抛 PUBLISH_FAILED。
+ * 透传(发布日志实时可见);非零退出抛 PUBLISH_FAILED。Windows 走 shell
+ * 解析(npm/pnpm 为 .cmd 脚本),含空白参数按 cmd 语义加引号防分词。
  */
 export const runPublishCommand: PublishRunner = ({ cwd, command, args }) => {
-  const result = spawnSync(command, args, {
+  const shellArgs = quoteArgsForWin32Shell(args);
+  const result = spawnSync(command, shellArgs, {
     cwd,
     stdio: 'inherit',
     shell: process.platform === 'win32',
@@ -394,10 +431,21 @@ export function publishForTag(input: {
   }
   const { pkg } = decision;
   assertTagOnReleaseLine(rootDir, tag);
+  const pkgDir = join(rootDir, pkg.dir);
+  // workspace 协议依赖只在 CI 暂存发布(npm-stage)下需要绕行:npm 不认识
+  // pnpm 的 workspace: 协议,直接发布会把 `workspace:*` 字面量写进 registry
+  // manifest(消费端安装即失败);先 pnpm pack 产 tarball 由 pnpm 解析协议。
+  const usesWorkspaceProtocol =
+    client === 'npm-stage' &&
+    hasWorkspaceProtocolDeps(join(pkgDir, 'package.json'));
   const args = publishArgsFor(client, pkg);
   // 可执行二进制:pnpm 客户端为 pnpm;npm / npm-stage 都由 npm CLI 执行
   const bin = client === 'pnpm' ? 'pnpm' : 'npm';
-  const command = `${bin} ${args.join(' ')}(cwd: ${pkg.dir})`;
+  const command = usesWorkspaceProtocol
+    ? `pnpm pack --pack-destination <tmpdir> && npm stage publish <tgz>${
+        pkg.name.startsWith('@') ? ' --access public' : ''
+      }(cwd: ${pkg.dir})`
+    : `${bin} ${args.join(' ')}(cwd: ${pkg.dir})`;
   if (dryRun) {
     // dry-run 全程不触网:版本探测也一并跳过(预览只给命令,不查 registry)
     return { decision, dryRun: true, command, published: false };
@@ -435,6 +483,45 @@ export function publishForTag(input: {
     );
   }
   // probe === 'unknown':探测失败按 fail-open 继续发布(真实失败原因由 npm 报出)
-  exec({ cwd: join(rootDir, pkg.dir), command: bin, args });
+  if (usesWorkspaceProtocol) {
+    // 两步暂存发布:pnpm pack(解析 workspace 协议 + 触发 prepack 构建)
+    // → 对产出的唯一 tarball 执行 npm stage publish。tarball 以目录内
+    // 唯一 *.tgz 定位(不依赖 npm 的命名规则);pack 未产出即失败。
+    const packDir = mkdtempSync(join(tmpdir(), 'dsh-release-stage-'));
+    try {
+      exec({
+        cwd: pkgDir,
+        command: 'pnpm',
+        args: ['pack', '--pack-destination', packDir],
+      });
+      const produced = readdirSync(packDir).filter((f) => f.endsWith('.tgz'));
+      if (produced.length !== 1) {
+        throw new ReleaseError(
+          'PACK_OUTPUT_MISSING',
+          `pnpm pack 应产出唯一 tarball,实际 ${produced.length} 个;请检查包的 prepack/构建配置`,
+        );
+      }
+      exec({
+        cwd: pkgDir,
+        command: 'npm',
+        args: [
+          'stage',
+          'publish',
+          join(packDir, produced[0]!),
+          ...(pkg.name.startsWith('@') ? ['--access', 'public'] : []),
+        ],
+      });
+    } finally {
+      // 清理失败(如 Windows 下临时文件被占用)只忽略,不掩盖 pack/stage
+      // 抛出的真实错误;mkdtemp 目录在系统临时区,残留无害。
+      try {
+        rmSync(packDir, { recursive: true, force: true });
+      } catch {
+        /* 清理失败不掩盖发布错误 */
+      }
+    }
+    return { decision, dryRun: false, command, published: true, probe };
+  }
+  exec({ cwd: pkgDir, command: bin, args });
   return { decision, dryRun: false, command, published: true, probe };
 }

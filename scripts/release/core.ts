@@ -23,7 +23,8 @@ export type ReleaseErrorCode =
   | 'DIRTY_WORKTREE'
   | 'NOT_A_GIT_REPO'
   | 'GIT_FAILURE'
-  | 'PUBLISH_FAILED';
+  | 'PUBLISH_FAILED'
+  | 'PACK_OUTPUT_MISSING';
 
 /** 结构化错误:CLI 按 code 输出文案并以非零码退出,测试按 code 断言。 */
 export class ReleaseError extends Error {

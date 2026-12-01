@@ -1,5 +1,11 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
@@ -8,11 +14,13 @@ import type { WorkspacePackage } from './core.ts';
 import {
   createNpmVersionExists,
   decidePublish,
+  hasWorkspaceProtocolDeps,
   isStableVersion,
   parseReleaseTag,
   parseVersionProbeResult,
   publishArgsFor,
   publishForTag,
+  quoteArgsForWin32Shell,
 } from './publish.ts';
 import type { PublishOutcome, PublishRunner, VersionProbe } from './publish.ts';
 
@@ -158,6 +166,53 @@ function makeGitFixtureWithTagOffMain(): string {
   git(['tag', '-f', 'dsh-beta-v1.2.3'], dir);
   git(['switch', 'main'], dir);
   return dir;
+}
+
+/**
+ * git fixture 基础上补一个含 workspace: 协议依赖的聚合包 dsh-bundle
+ * (模拟 dsh-kanban-bundle 形态):main HEAD 上提交并预打 dsh-bundle-v2.5.0。
+ */
+function makeGitFixtureWithBundle(): string {
+  const dir = makeGitFixture();
+  writePackage(dir, 'dsh-bundle', {
+    name: '@zhidal/dsh-bundle',
+    version: '2.5.0',
+    dependencies: { '@zhidal/dsh-beta': 'workspace:*' },
+  });
+  git(['add', '.'], dir);
+  git(['commit', '-m', 'bundle'], dir);
+  git(['tag', 'dsh-bundle-v2.5.0'], dir);
+  return dir;
+}
+
+/**
+ * 记录调用的发布执行器替身,并在收到 pnpm pack 调用时真实往
+ * --pack-destination 写入一个假 tarball(模拟 pack 产物,让两步发布的
+ * tarball 查找走得通);packDirs 收集 pack 目标目录供断言与清理检查。
+ */
+function recordingPacker(): {
+  calls: { cwd: string; command: string; args: string[] }[];
+  packDirs: string[];
+  exec: PublishRunner;
+} {
+  const calls: { cwd: string; command: string; args: string[] }[] = [];
+  const packDirs: string[] = [];
+  return {
+    calls,
+    packDirs,
+    exec: (input) => {
+      calls.push({
+        cwd: input.cwd,
+        command: input.command,
+        args: [...input.args],
+      });
+      if (input.command === 'pnpm' && input.args[0] === 'pack') {
+        const dest = String(input.args[2]);
+        packDirs.push(dest);
+        writeFileSync(join(dest, 'zhidal-dsh-bundle-2.5.0.tgz'), 'fake tgz');
+      }
+    },
+  };
 }
 
 /** 记录调用的发布执行器替身。 */
@@ -832,5 +887,217 @@ describe('release publish(默认 npm 探测器的可测性)', () => {
       stderr: 'npm error code E401 Unauthorized',
     }));
     expect(broken({ pkgName: 'x', version: '1.0.0' })).toBe('unknown');
+  });
+});
+
+describe('release publish(workspace 协议依赖的暂存发布绕行)', () => {
+  function writeManifest(dir: string, manifest: unknown): string {
+    const path = join(dir, 'package.json');
+    writeFileSync(path, JSON.stringify(manifest), 'utf8');
+    return path;
+  }
+
+  it('hasWorkspaceProtocolDeps:deps/peer/optional 命中 workspace:,仅 devDeps 不命中', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-wsprobe-'));
+    fixtures.push(dir);
+    expect(
+      hasWorkspaceProtocolDeps(
+        writeManifest(dir, {
+          dependencies: { '@zhidal/dsh-beta': 'workspace:*' },
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      hasWorkspaceProtocolDeps(
+        writeManifest(dir, {
+          peerDependencies: { '@zhidal/dsh-beta': 'workspace:^1.0.0' },
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      hasWorkspaceProtocolDeps(
+        writeManifest(dir, {
+          optionalDependencies: { '@zhidal/dsh-beta': 'workspace:~' },
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      hasWorkspaceProtocolDeps(
+        writeManifest(dir, {
+          devDependencies: { '@zhidal/dsh-beta': 'workspace:*' },
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      hasWorkspaceProtocolDeps(
+        writeManifest(dir, { dependencies: { esbuild: '^0.28.2' } }),
+      ),
+    ).toBe(false);
+    expect(hasWorkspaceProtocolDeps(writeManifest(dir, {}))).toBe(false);
+  });
+
+  it('npm-stage + workspace 依赖 → 两步发布:pnpm pack 产 tarball 后 stage publish 该文件', () => {
+    const root = makeGitFixtureWithBundle();
+    const { calls, packDirs, exec } = recordingPacker();
+    const outcome = publishInFixture({
+      rootDir: root,
+      tag: 'dsh-bundle-v2.5.0',
+      client: 'npm-stage',
+      exec,
+    });
+    expect(outcome.published).toBe(true);
+    expect(outcome.command).toBe(
+      'pnpm pack --pack-destination <tmpdir> && npm stage publish <tgz> --access public(cwd: plugins/dsh-bundle)',
+    );
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toMatchObject({
+      cwd: join(root, 'plugins', 'dsh-bundle'),
+      command: 'pnpm',
+      args: ['pack', '--pack-destination', expect.any(String)],
+    });
+    const packDir = packDirs[0]!;
+    expect(calls[1]).toMatchObject({
+      cwd: join(root, 'plugins', 'dsh-bundle'),
+      command: 'npm',
+      args: [
+        'stage',
+        'publish',
+        join(packDir, 'zhidal-dsh-bundle-2.5.0.tgz'),
+        '--access',
+        'public',
+      ],
+    });
+    // 打包目录用完即清,不留临时垃圾
+    expect(packDirs).toHaveLength(1);
+    expect(existsSync(packDir)).toBe(false);
+    expect(gitOut(['status', '--porcelain'], root)).toBe('');
+  });
+
+  it('npm-stage 无 workspace 依赖保持单步直发(既有行为不回归)', () => {
+    const root = makeGitFixture();
+    const { calls, exec } = recorder();
+    const outcome = publishInFixture({
+      rootDir: root,
+      tag: 'dsh-beta-v1.2.3',
+      client: 'npm-stage',
+      exec,
+    });
+    expect(calls).toEqual([
+      {
+        cwd: join(root, 'plugins', 'dsh-beta'),
+        command: 'npm',
+        args: ['stage', 'publish', '--access', 'public'],
+      },
+    ]);
+    expect(outcome.command).toBe(
+      'npm stage publish --access public(cwd: plugins/dsh-beta)',
+    );
+  });
+
+  it('workspace 绕行同样受幂等守卫约束:版本已存在则一步都不执行', () => {
+    const root = makeGitFixtureWithBundle();
+    const { calls, exec } = recordingPacker();
+    const outcome = publishForTag({
+      rootDir: root,
+      tag: 'dsh-bundle-v2.5.0',
+      client: 'npm-stage',
+      exec,
+      versionExists: () => 'exists',
+    });
+    expect(outcome.skipped).toBe('already-published');
+    expect(calls).toEqual([]);
+  });
+
+  it('pnpm pack 未产出 tarball → PACK_OUTPUT_MISSING,不把空引用交给 npm', () => {
+    const root = makeGitFixtureWithBundle();
+    const { calls, exec } = recorder();
+    expect(() =>
+      publishInFixture({
+        rootDir: root,
+        tag: 'dsh-bundle-v2.5.0',
+        client: 'npm-stage',
+        exec,
+      }),
+    ).toThrowError(expect.objectContaining({ code: 'PACK_OUTPUT_MISSING' }));
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({
+      command: 'pnpm',
+      args: ['pack', '--pack-destination', expect.any(String)],
+    });
+  });
+
+  it('workspace 绕行的 dry-run 预览两步描述但不执行、不触网', () => {
+    const root = makeGitFixtureWithBundle();
+    const { calls, exec } = recordingPacker();
+    const outcome = publishForTag({
+      rootDir: root,
+      tag: 'dsh-bundle-v2.5.0',
+      client: 'npm-stage',
+      dryRun: true,
+      exec,
+      versionExists: () => {
+        throw new Error('dry-run 不应触网探测');
+      },
+    });
+    expect(outcome.dryRun).toBe(true);
+    expect(outcome.command).toContain('pnpm pack --pack-destination <tmpdir>');
+    expect(outcome.command).toContain('npm stage publish <tgz>');
+    expect(calls).toEqual([]);
+  });
+
+  it('pack 执行器抛错 → PACK_OUTPUT_MISSING 之外的原始错误上抛,临时目录仍被清理', () => {
+    const root = makeGitFixtureWithBundle();
+    const packDirs: string[] = [];
+    const failingPack: PublishRunner = (input) => {
+      if (input.command === 'pnpm') {
+        packDirs.push(String(input.args[2]));
+        throw new ReleaseError('PUBLISH_FAILED', 'pnpm pack 失败(exit 1)');
+      }
+    };
+    expect(() =>
+      publishInFixture({
+        rootDir: root,
+        tag: 'dsh-bundle-v2.5.0',
+        client: 'npm-stage',
+        exec: failingPack,
+      }),
+    ).toThrowError(expect.objectContaining({ code: 'PUBLISH_FAILED' }));
+    expect(packDirs).toHaveLength(1);
+    expect(existsSync(packDirs[0]!)).toBe(false);
+  });
+
+  describe('quoteArgsForWin32Shell(win32 shell 分词防护)', () => {
+    it('win32 下含空白参数包双引号,其余原样', () => {
+      expect(
+        quoteArgsForWin32Shell(
+          [
+            'stage',
+            'publish',
+            'C:\\Users\\my name\\AppData\\Local\\Temp\\x y.tgz',
+            '--access',
+            'public',
+          ],
+          'win32',
+        ),
+      ).toEqual([
+        'stage',
+        'publish',
+        '"C:\\Users\\my name\\AppData\\Local\\Temp\\x y.tgz"',
+        '--access',
+        'public',
+      ]);
+      expect(
+        quoteArgsForWin32Shell(
+          ['pack', '--pack-destination', 'C:\\no-space\\dir'],
+          'win32',
+        ),
+      ).toEqual(['pack', '--pack-destination', 'C:\\no-space\\dir']);
+    });
+
+    it('非 win32 平台原样返回(不加引号)', () => {
+      const args = ['stage', 'publish', '/tmp/has space/x.tgz'];
+      expect(quoteArgsForWin32Shell(args, 'linux')).toEqual(args);
+      expect(quoteArgsForWin32Shell(args, 'darwin')).toEqual(args);
+    });
   });
 });
