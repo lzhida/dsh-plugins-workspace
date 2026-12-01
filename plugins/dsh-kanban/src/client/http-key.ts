@@ -8,8 +8,11 @@
  *
  * - fetch/XHR (api.ts, external-api.ts): `withKeyHeaders()` — the key rides
  *   a request header;
- * - EventSource / `<img>` (stream, attachment rendering): `withKeyQuery()`
- *   — those channels cannot set headers, so the key rides the URL query.
+ * - EventSource / `<img>` (stream, attachment rendering): a short-lived
+ *   read-only ticket in `?ticket=` (see http-ticket.ts) — the boot key
+ *   itself never travels in a URL. `withKeyQuery()` still exists for
+ *   backwards compatibility with older hosts, but no production path uses
+ *   it any more.
  *
  * Missing-meta policy (series 2/3 boundary decision): a page without the
  * meta was not served by a key-issuing host. Every request FAILS LOUDLY
@@ -43,6 +46,39 @@ export function requireHttpKey(): string {
 }
 
 /**
+ * Whether a URL points at the current origin. Absolute http(s) URLs,
+ * `data:` URLs and protocol-relative URLs (`//evil.example/x.png`, or the
+ * backslash variant `/\evil.example/x.png` that browsers normalize to an
+ * authority) are NOT same-origin, so nothing credentialed may follow them.
+ */
+export function isSameOriginUrl(url: string): boolean {
+  if (typeof location === 'undefined') return false
+  try {
+    return new URL(url, location.origin).origin === location.origin
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Append one query parameter to a same-origin URL. Off-origin URLs (and
+ * unparsable ones) pass through untouched — attaching a credential to an
+ * off-origin URL would leak it.
+ */
+export function appendQueryParam(url: string, name: string, value: string): string {
+  if (typeof location === 'undefined') return url
+  let parsed: URL
+  try {
+    parsed = new URL(url, location.origin)
+  } catch {
+    return url
+  }
+  if (parsed.origin !== location.origin) return url
+  parsed.searchParams.set(name, value)
+  return `${parsed.pathname}${parsed.search}${parsed.hash}`
+}
+
+/**
  * Append the key as a query parameter for header-less channels (EventSource,
  * `<img>`). Same origin only: the URL is resolved against the current origin
  * and compared, so absolute http(s) URLs, `data:` URLs and protocol-relative
@@ -52,18 +88,9 @@ export function requireHttpKey(): string {
  * is returned unchanged (the request 401s and the board banner takes over).
  */
 export function withKeyQuery(url: string): string {
-  if (typeof location === 'undefined') return url
-  let parsed: URL
-  try {
-    parsed = new URL(url, location.origin)
-  } catch {
-    return url
-  }
-  if (parsed.origin !== location.origin) return url
   const key = readHttpKey()
   if (key === null) return url
-  parsed.searchParams.set(KEY_QUERY_PARAM, key)
-  return `${parsed.pathname}${parsed.search}${parsed.hash}`
+  return appendQueryParam(url, KEY_QUERY_PARAM, key)
 }
 
 /**

@@ -33,7 +33,9 @@ import {
   KEY_HEADER,
   KEY_META_NAME,
   KEY_QUERY_PARAM,
+  TICKET_QUERY_PARAM,
 } from '../shared/http-key-contract.ts';
+import type { TicketStore } from './http-ticket.ts';
 
 // Wire-contract names live in shared/http-key-contract.ts (the client bundle
 // imports the same constants); re-exported here so existing local imports
@@ -84,15 +86,42 @@ export type HttpAuthorization =
  * (OPTIONS) pass unconditionally: browsers never attach custom headers to a
  * preflight, and the response carries no CORS grant, so the actual request
  * stays gated behind the key check (plus the CSRF fence on POSTs).
+ *
+ * Two credentials are accepted (leak-surface series 1/2):
+ * - the full key (header `x-dsh-kanban-key` or `?key=`) authorizes everything;
+ * - a read-only ticket (`?ticket=`) authorizes GET/HEAD only, so the
+ *   header-less SSE channel never has to carry the long-lived key in a URL.
+ *   (The route layer answers HEAD with 405 like every other non-GET/POST
+ *   method, so in practice a ticket opens the GET read endpoints only.)
  */
 export function authorizeHttp(
   req: IncomingMessage,
   url: URL,
   expected: string,
+  options?: { tickets?: TicketStore },
 ): HttpAuthorization {
   if (req.method === 'OPTIONS') return { ok: true };
   const provided = extractRequestKey(req, url);
   if (verifyHttpKey(expected, provided)) return { ok: true };
+  const tickets = options?.tickets;
+  if (tickets !== undefined) {
+    const ticket = url.searchParams.get(TICKET_QUERY_PARAM);
+    if (ticket !== null && ticket.length > 0 && tickets.verify(ticket)) {
+      const method = (req.method ?? 'GET').toUpperCase();
+      if (method === 'GET' || method === 'HEAD') return { ok: true };
+      return {
+        ok: false,
+        status: 401,
+        fail: {
+          ok: false,
+          error: {
+            code: 'unauthorized',
+            message: 'ticket is read-only',
+          },
+        },
+      };
+    }
+  }
   return {
     ok: false,
     status: 401,

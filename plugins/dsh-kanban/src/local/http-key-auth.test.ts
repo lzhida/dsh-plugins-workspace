@@ -20,6 +20,8 @@ import {
   injectKeyMeta,
   verifyHttpKey,
 } from './http-key-auth.ts';
+import { TICKET_QUERY_PARAM } from '../shared/http-key-contract.ts';
+import { createTicketStore } from './http-ticket.ts';
 
 const SRC_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 
@@ -206,5 +208,66 @@ describe('dsh-kanban http-key-auth', () => {
     const tools = readFileSync(join(SRC_DIR, 'host', 'tools.ts'), 'utf8');
     expect(tools).not.toContain('http-key-auth');
     expect(tools).not.toContain('KEY_HEADER');
+  });
+
+  it('只读票据：GET/HEAD 放行，其他方法被拒（read-only）', () => {
+    const key = createHttpKey();
+    const tickets = createTicketStore();
+    const urlFor = (): URL =>
+      urlWith(
+        '/dsh-kanban/events',
+        `?${TICKET_QUERY_PARAM}=${tickets.issue().ticket}`,
+      );
+    // Each ticket is single-use: issue a fresh one per request.
+    expect(authorizeHttp(stubReq('GET'), urlFor(), key, { tickets }).ok).toBe(
+      true,
+    );
+    expect(authorizeHttp(stubReq('HEAD'), urlFor(), key, { tickets }).ok).toBe(
+      true,
+    );
+    const write = authorizeHttp(stubReq('POST'), urlFor(), key, { tickets });
+    expect(write.ok).toBe(false);
+    expect(write.ok === false ? write.fail.error.message : '').toBe(
+      'ticket is read-only',
+    );
+  });
+
+  it('只读票据：无效票据按无凭据处理；主密钥仍然全权限', () => {
+    const key = createHttpKey();
+    const tickets = createTicketStore();
+    const badUrl = urlWith(
+      '/dsh-kanban/events',
+      `?${TICKET_QUERY_PARAM}=${'f'.repeat(64)}`,
+    );
+    expect(authorizeHttp(stubReq('GET'), badUrl, key, { tickets }).ok).toBe(
+      false,
+    );
+    expect(authorizeHttp(stubReq('GET'), badUrl, key).ok).toBe(false);
+    const keyUrl = urlWith('/dsh-kanban/tasks', `?${KEY_QUERY_PARAM}=${key}`);
+    expect(authorizeHttp(stubReq('POST'), keyUrl, key, { tickets }).ok).toBe(
+      true,
+    );
+  });
+
+  it('过期票据被拒绝（时钟可注入，无需等待）', () => {
+    const key = createHttpKey();
+    let clock = 1_000;
+    const tickets = createTicketStore({ ttlMs: 100, now: () => clock });
+    const issued = tickets.issue();
+    const ticketUrl = urlWith(
+      '/dsh-kanban/events',
+      `?${TICKET_QUERY_PARAM}=${issued.ticket}`,
+    );
+    // Advance past expiry before the ticket is ever used: it must be refused.
+    clock = 1_100;
+    expect(authorizeHttp(stubReq('GET'), ticketUrl, key, { tickets }).ok).toBe(
+      false,
+    );
+  });
+
+  it('票据签发端点在 routes 中注册', () => {
+    const routes = readFileSync(join(SRC_DIR, 'host', 'routes.ts'), 'utf8');
+    expect(routes).toContain('ROUTE_PREFIX}/ticket');
+    expect(routes).toContain('options.tickets.issue()');
   });
 });

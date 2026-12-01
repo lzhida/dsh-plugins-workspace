@@ -49,6 +49,7 @@ import {
 import { OFFICIAL_POOL_DIR } from '../local/official-worktree.ts'
 import { resolveIsolation, resolveTaskMode } from '../local/task-writer.ts'
 import { authorizeHttp } from '../local/http-key-auth.ts'
+import type { TicketStore } from '../local/http-ticket.ts'
 import { type GitFace } from './git.ts'
 import { repoMainPath } from './isolation.ts'
 import { createRepoScanner, type RepoScanner } from './repos.ts'
@@ -130,6 +131,13 @@ export interface TaskboardRoutesOptions {
    * the same key is exposed to the authenticated GUI via the tapIndex meta.
    */
   httpKey: string
+  /**
+   * Read-only ticket store (leak-surface series 1/2). When present the host
+   * also accepts `?ticket=` on GET/HEAD requests, so the header-less SSE
+   * channel carries a short-lived read-only ticket instead of the long-lived
+   * key. Absent → only the key is accepted (0.2.0 behaviour).
+   */
+  tickets?: TicketStore
 }
 
 /** Validate a template's task spec (routes-side, unknown → invalid_input). */
@@ -474,7 +482,9 @@ export function registerTaskboardRoutes(ctx: Context, options: TaskboardRoutesOp
       // per-boot key (header or ?key=). Preflights pass and are answered
       // with a bare 204 below — no CORS grant, so the real cross-site
       // request still fails. The CSRF fence further down stays as-is.
-      const authorization = authorizeHttp(req, url, options.httpKey)
+      // GET/HEAD may also present a short-lived read-only ticket
+      // (leak-surface series 1/2).
+      const authorization = authorizeHttp(req, url, options.httpKey, { tickets: options.tickets })
       if (!authorization.ok) {
         json(res, authorization.fail, authorization.status)
         return
@@ -735,6 +745,20 @@ export function registerTaskboardRoutes(ctx: Context, options: TaskboardRoutesOp
       if (body === null) {
         const f = fail('invalid_input', 'body is not a JSON object')
         json(res, f.res, 400)
+        return
+      }
+
+      // Ticket issuance (leak-surface series 1/2): the browser exchanges the
+      // key (header, never a URL) for a short-lived read-only ticket, which
+      // then travels in `?ticket=` on the header-less SSE channel. The key
+      // gate above already required the full key for this call.
+      if (pathname === `${ROUTE_PREFIX}/ticket`) {
+        if (options.tickets === undefined) {
+          const f = fail('invalid_input', 'ticket endpoint unavailable')
+          json(res, f.res, 501)
+          return
+        }
+        json(res, { ok: true, value: options.tickets.issue() })
         return
       }
 
@@ -1608,9 +1632,11 @@ export function registerTaskboardRoutes(ctx: Context, options: TaskboardRoutesOp
   const sse = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     try {
       // Key gate (credential series 1/3): EventSource cannot set custom
-      // headers, so the client passes the key as `?key=` on the SSE URL.
+      // headers, so the client passes a short-lived read-only ticket as
+      // `?ticket=` on the SSE URL (leak-surface series 1/2); the full key in
+      // `?key=` stays accepted for 0.2.0 compatibility.
       const url = new URL(req.url ?? '/', 'http://x')
-      const authorization = authorizeHttp(req, url, options.httpKey)
+      const authorization = authorizeHttp(req, url, options.httpKey, { tickets: options.tickets })
       if (!authorization.ok) {
         json(res, authorization.fail, authorization.status)
         return

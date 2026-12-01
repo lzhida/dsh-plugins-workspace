@@ -17,7 +17,7 @@ import { checkNeedsHuman, fmtTime, isStaleClaim } from './format.ts'
 import { MOVE_KEYS, OUTCOME_KEYS, STATUS_KEYS, URGENCY_KEYS } from './labels.ts'
 import { useT, type Translate } from '../i18n/runtime.ts'
 import { IMAGE_ACCEPT, acceptedImageFiles, imageAlt, imageMarkdown, insertImageMarkdown } from '../image-insert.ts'
-import { withKeyQuery } from '../http-key.ts'
+import { SecureImage } from './SecureImage.tsx'
 import { dependenciesEnabled, dependencyState, referencingTasks } from '../../shared/dependencies.ts'
 
 /** Statuses a user may move this task to, per the state machine. */
@@ -84,8 +84,8 @@ function MarkdownContent({ text }: { text: string }) {
     const url = match[2] ?? ''
     parts.push(
       <div key={`img-${match.index}`} className="dsh-atb-detail-img-wrap">
-        <img
-          src={withKeyQuery(url)}
+        <SecureImage
+          url={url}
           alt={alt}
           className="dsh-atb-detail-img"
           onClick={() => setLightboxUrl(url)}
@@ -106,7 +106,7 @@ function MarkdownContent({ text }: { text: string }) {
       {lightboxUrl !== null && (
         <div className="dsh-atb-lightbox-backdrop" onClick={() => setLightboxUrl(null)}>
           <div className="dsh-atb-lightbox-content" onClick={e => e.stopPropagation()}>
-            <img src={withKeyQuery(lightboxUrl)} alt={t('md.lightboxAlt')} className="dsh-atb-lightbox-img" />
+            <SecureImage url={lightboxUrl} alt={t('md.lightboxAlt')} className="dsh-atb-lightbox-img" />
             <button
               type="button"
               className="dsh-atb-lightbox-close"

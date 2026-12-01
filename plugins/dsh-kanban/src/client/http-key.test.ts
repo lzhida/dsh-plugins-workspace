@@ -14,8 +14,9 @@ import { dirname, resolve } from 'node:path'
 import { createClient } from './api.ts'
 import { externalRequest } from './external-api.ts'
 import type { CreateTaskBody } from '../shared/api.ts'
-import { KEY_HEADER, KEY_META_NAME, KEY_QUERY_PARAM } from '../shared/http-key-contract.ts'
+import { KEY_HEADER, KEY_META_NAME, KEY_QUERY_PARAM, TICKET_QUERY_PARAM } from '../shared/http-key-contract.ts'
 import { isUnauthorizedFailure, isUnauthorizedText, readHttpKey, withKeyHeaders, withKeyQuery } from './http-key.ts'
+import { resetHttpTicketCache } from './http-ticket.ts'
 
 const KEY = 'a'.repeat(64)
 
@@ -52,6 +53,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   FakeEventSource.instances = []
+  resetHttpTicketCache()
 })
 
 describe('dsh-kanban HTTP key 传输（凭据校验系列 2/3）', () => {
@@ -128,34 +130,49 @@ describe('dsh-kanban HTTP key 传输（凭据校验系列 2/3）', () => {
     await expect(createClient().state()).rejects.toThrowError(/taskboard: unauthorized:/)
   })
 
-  it('stream 经 EventSource 用 ?key= 连接，dispose 关闭流', () => {
+  it('stream 经 EventSource 用只读票据连接，dispose 关闭流', async () => {
     injectMeta(KEY)
     vi.stubGlobal('EventSource', FakeEventSource)
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      jsonResponse({ ok: true, value: { ticket: 't'.repeat(64), expiresAt: Date.now() + 3_600_000 } }),
+    ))
     const dispose = createClient().stream(() => {}, () => {})
+    await vi.waitFor(() => { expect(FakeEventSource.instances.length).toBe(1) })
     const source = FakeEventSource.instances[0]
     expect(source).toBeDefined()
-    expect(source?.url).toContain(`${KEY_QUERY_PARAM}=${KEY}`)
+    // The stream carries a short-lived ticket, never the boot key.
+    expect(source?.url).toContain(`${TICKET_QUERY_PARAM}=`)
+    expect(source?.url).not.toContain(KEY)
     dispose()
     expect(source?.readyState).toBe(FakeEventSource.CLOSED)
   })
 
-  it('服务器拒绝后流关闭（CLOSED）→ 触发 onUnauthorized', () => {
+  it('服务器拒绝后流关闭（CLOSED）→ 续期票据并重连', async () => {
     injectMeta(KEY)
     vi.stubGlobal('EventSource', FakeEventSource)
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      jsonResponse({ ok: true, value: { ticket: 't'.repeat(64), expiresAt: Date.now() + 3_600_000 } }),
+    ))
     const onUnauthorized = vi.fn()
     createClient().stream(() => {}, () => {}, onUnauthorized)
+    await vi.waitFor(() => { expect(FakeEventSource.instances.length).toBe(1) })
     const source = FakeEventSource.instances[0]
     if (source === undefined) throw new Error('EventSource double was not constructed')
     source.readyState = FakeEventSource.CLOSED
     source.onerror?.()
-    expect(onUnauthorized).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => { expect(FakeEventSource.instances.length).toBe(2) })
+    expect(onUnauthorized).not.toHaveBeenCalled()
   })
 
-  it('网络抖动（保持 CONNECTING 由浏览器自动重连）不触发 onUnauthorized', () => {
+  it('网络抖动（保持 CONNECTING 由浏览器自动重连）不触发 onUnauthorized', async () => {
     injectMeta(KEY)
     vi.stubGlobal('EventSource', FakeEventSource)
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      jsonResponse({ ok: true, value: { ticket: 't'.repeat(64), expiresAt: Date.now() + 3_600_000 } }),
+    ))
     const onUnauthorized = vi.fn()
     createClient().stream(() => {}, () => {}, onUnauthorized)
+    await vi.waitFor(() => { expect(FakeEventSource.instances.length).toBe(1) })
     const source = FakeEventSource.instances[0]
     if (source === undefined) throw new Error('EventSource double was not constructed')
     source.onerror?.()
@@ -223,25 +240,59 @@ describe('dsh-kanban HTTP key 传输（凭据校验系列 2/3）', () => {
     }
   })
 
-  it('SSE 连续失败达到上限 → 停止重连并提示刷新', () => {
+  it('SSE 连续失败 → 续期票据并重连，不提示刷新', async () => {
     injectMeta(KEY)
     vi.stubGlobal('EventSource', FakeEventSource)
+    const ticketFetch = vi.fn(async () =>
+      jsonResponse({ ok: true, value: { ticket: 't'.repeat(64), expiresAt: Date.now() + 3_600_000 } }),
+    )
+    vi.stubGlobal('fetch', ticketFetch)
     const onUnauthorized = vi.fn()
     createClient().stream(() => {}, () => {}, onUnauthorized)
+    await vi.waitFor(() => { expect(FakeEventSource.instances.length).toBe(1) })
     const source = FakeEventSource.instances[0]
     if (source === undefined) throw new Error('EventSource double was not constructed')
-    // A rejected key makes the browser reconnect forever; the stream gives up
-    // after a run of failures instead of hammering the gate.
+    // The stream runs on a short-lived ticket now: a refused stream renews
+    // the ticket and reconnects instead of asking for a reload.
     for (let attempt = 0; attempt < 5; attempt++) source.onerror?.()
-    expect(onUnauthorized).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => { expect(FakeEventSource.instances.length).toBe(2) })
+    expect(onUnauthorized).not.toHaveBeenCalled()
+    // The renewed stream carries the ticket, never the boot key.
+    expect(FakeEventSource.instances[1]!.url).not.toContain(KEY)
+    expect(FakeEventSource.instances[1]!.url).toContain('ticket=')
+  })
+
+  it('票据续期失败 → 提示刷新', async () => {
+    injectMeta(KEY)
+    vi.stubGlobal('EventSource', FakeEventSource)
+    let calls = 0
+    const ticketFetch = vi.fn(async () => {
+      calls += 1
+      if (calls === 1) {
+        return jsonResponse({ ok: true, value: { ticket: 't'.repeat(64), expiresAt: Date.now() + 3_600_000 } })
+      }
+      return jsonResponse({ ok: false, error: { code: 'unauthorized', message: 'bad key' } }, 401)
+    })
+    vi.stubGlobal('fetch', ticketFetch)
+    const onUnauthorized = vi.fn()
+    createClient().stream(() => {}, () => {}, onUnauthorized)
+    await vi.waitFor(() => { expect(FakeEventSource.instances.length).toBe(1) })
+    const source = FakeEventSource.instances[0]
+    if (source === undefined) throw new Error('EventSource double was not constructed')
+    for (let attempt = 0; attempt < 5; attempt++) source.onerror?.()
+    await vi.waitFor(() => { expect(onUnauthorized).toHaveBeenCalledTimes(1) })
     expect(source.readyState).toBe(FakeEventSource.CLOSED)
   })
 
-  it('SSE 重连成功后失败计数复位', () => {
+  it('SSE 重连成功后失败计数复位', async () => {
     injectMeta(KEY)
     vi.stubGlobal('EventSource', FakeEventSource)
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      jsonResponse({ ok: true, value: { ticket: 't'.repeat(64), expiresAt: Date.now() + 3_600_000 } }),
+    ))
     const onUnauthorized = vi.fn()
     createClient().stream(() => {}, () => {}, onUnauthorized)
+    await vi.waitFor(() => { expect(FakeEventSource.instances.length).toBe(1) })
     const source = FakeEventSource.instances[0]
     if (source === undefined) throw new Error('EventSource double was not constructed')
     for (let attempt = 0; attempt < 4; attempt++) source.onerror?.()
@@ -250,7 +301,19 @@ describe('dsh-kanban HTTP key 传输（凭据校验系列 2/3）', () => {
     expect(onUnauthorized).not.toHaveBeenCalled()
   })
 
-  it('看板内所有 <img> 的 src 都经 withKeyQuery 包裹（源码断言）', () => {
+  it('宿主没有票据端点时事件流回退到旧的 ?key= 通道（版本错配降级）', async () => {
+    injectMeta(KEY)
+    vi.stubGlobal('EventSource', FakeEventSource)
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ ok: false, error: { code: 'not_found', message: 'unknown workspace' } }, 404)))
+    const onUnauthorized = vi.fn()
+    createClient().stream(() => {}, () => {}, onUnauthorized)
+    await vi.waitFor(() => { expect(FakeEventSource.instances.length).toBe(1) })
+    // The legacy transport carries the key in the URL — degraded, but alive.
+    expect(FakeEventSource.instances[0]!.url).toContain(`key=${KEY}`)
+    expect(onUnauthorized).not.toHaveBeenCalled()
+  })
+
+  it('看板图片不再把密钥写进 URL（改为 fetch+blob 通道，源码断言）', () => {
     // The test may run from the repo root (pnpm test) or from the package
     // dir (pnpm -C … exec vitest): locate the package root either way.
     const target = 'src/client/board/TaskDetail.tsx'
@@ -272,19 +335,20 @@ describe('dsh-kanban HTTP key 传输（凭据校验系列 2/3）', () => {
       }
     }
     expect(root).not.toBe('')
-    // Scan every board component: a new <img> anywhere must carry the key.
+    // Scan every board component: no component may put a credential into a
+    // URL — same-origin images go through the fetch + object-URL channel.
     const boardDir = resolve(root, 'src/client/board')
     const files = readdirSync(boardDir).filter(name => name.endsWith('.tsx'))
     expect(files.length).toBeGreaterThan(0)
-    let checked = 0
     for (const name of files) {
       const source = readFileSync(resolve(boardDir, name), 'utf8')
-      const srcs = [...source.matchAll(/<img\b[^>]*\bsrc=\{([^}]*)\}/g)].map(match => match[1] ?? '')
-      for (const expression of srcs) {
-        checked += 1
-        expect(`${name}: ${expression}`).toContain('withKeyQuery(')
-      }
+      expect(`${name}: ${source.includes('withKeyQuery(')}`).toBe(`${name}: false`)
     }
-    expect(checked).toBeGreaterThanOrEqual(2)
+    const detail = readFileSync(resolve(boardDir, 'TaskDetail.tsx'), 'utf8')
+    expect(detail).toContain("import { SecureImage } from './SecureImage.tsx'")
+    const secureImage = readFileSync(resolve(boardDir, 'SecureImage.tsx'), 'utf8')
+    expect(secureImage).toContain('export function SecureImage')
+    expect(secureImage).toContain('URL.createObjectURL')
+    expect(secureImage).toContain('withKeyHeaders()')
   })
 })

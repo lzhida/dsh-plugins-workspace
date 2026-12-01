@@ -41,6 +41,7 @@ import type {
 } from '../shared/api.ts'
 import type { CommentRecord, TaskSummary } from '../shared/protocol.ts'
 import { UNAUTHORIZED_PREFIX, withKeyHeaders, withKeyQuery } from './http-key.ts'
+import { TicketEndpointMissingError, fetchHttpTicket, withTicketQuery } from './http-ticket.ts'
 
 /** Unwrap the envelope while keeping transport and payload failures distinct. */
 async function unwrap<T>(pending: Response | Promise<Response>, path: string, signal?: AbortSignal): Promise<T> {
@@ -102,6 +103,8 @@ const TIMEOUT_MS = 10_000
 
 /** Consecutive SSE failures before the stream gives up and asks for a reload. */
 const MAX_STREAM_FAILURES = 5
+/** How many times a refused stream may renew its ticket before giving up. */
+const MAX_TICKET_RENEWALS = 3
 
 async function get<T>(path: string): Promise<T> {
   const signal = AbortSignal.timeout(TIMEOUT_MS)
@@ -246,7 +249,6 @@ export function createClient(): TaskboardClient {
     promptCompletions: () => get<PromptCompletionsResponse>('/dsh-kanban/prompt-completions'),
     modelCatalog: () => get<ModelCatalogResponse>('/dsh-kanban/model-catalog'),
     stream(onChange, onGap, onUnauthorized) {
-      const es = new EventSource(withKeyQuery('/dsh-kanban/events'))
       let revision: number | undefined
       // The EventSource API hides the HTTP status. Per the HTML spec a
       // non-2xx response fails the connection: the browser reports CLOSED
@@ -255,6 +257,15 @@ export function createClient(): TaskboardClient {
       // and stop after a few attempts — a rotated key must not hammer the
       // gate forever. A successful reconnect resets the counter.
       let failures = 0
+      // How many times a refused stream may renew its ticket before the
+      // board asks for a reload. Renewals cover the normal case (the ticket
+      // expired); the counter covers a genuinely broken key.
+      let renewals = 0
+      // A host older than 0.3.0 has no ticket endpoint: the stream falls
+      // back to the legacy `?key=` transport, which cannot be renewed.
+      let legacyFallback = false
+      let disposed = false
+      let es: EventSource | null = null
       const hello = (event: MessageEvent): void => {
         let payload: { revision: number }
         try { payload = JSON.parse(event.data) as { revision: number } } catch { return } // malformed frame → ignore
@@ -269,23 +280,73 @@ export function createClient(): TaskboardClient {
         revision = payload.revision
         onChange(payload)
       }
-      es.addEventListener('hello', hello as EventListener)
-      es.addEventListener('change', change as EventListener)
-      es.onopen = () => { failures = 0 }
-      es.onerror = () => {
-        failures += 1
-        // CLOSED means the server rejected the connection for good; a run of
-        // failures means the key no longer works (the browser keeps retrying
-        // on its own). Either way auto-reconnect will not recover: surface it
-        // so the board can ask for a reload. A single network blip keeps the
-        // stream alive.
-        if (es.readyState === EventSource.CLOSED || failures >= MAX_STREAM_FAILURES) {
-          es.close()
-          if (onUnauthorized !== undefined) onUnauthorized()
+      // The SSE channel cannot set headers, so it carries a short-lived
+      // read-only ticket instead of the long-lived key (leak-surface 1/2).
+      const connect = (url: string): void => {
+        if (disposed) return
+        const source = new EventSource(url)
+        es = source
+        source.addEventListener('hello', hello as EventListener)
+        source.addEventListener('change', change as EventListener)
+        source.onopen = () => { failures = 0 }
+        source.onerror = () => {
+          failures += 1
+          if (disposed) return
+          // CLOSED means the host refused the connection (expired ticket,
+          // rotated key, or a proxy answering differently); a run of failures
+          // means the ticket is not the problem. Renew the ticket and
+          // reconnect; give up (and ask for a reload) once renewing stops
+          // helping. The handler only ever touches its own instance — a late
+          // error from an older stream must not close the new one.
+          if (source.readyState === EventSource.CLOSED || failures >= MAX_STREAM_FAILURES) {
+            source.close()
+            if (legacyFallback) {
+              // The legacy transport has no ticket to renew.
+              if (onUnauthorized !== undefined) onUnauthorized()
+              return
+            }
+            if (renewals >= MAX_TICKET_RENEWALS) {
+              if (onUnauthorized !== undefined) onUnauthorized()
+              return
+            }
+            renewals += 1
+            void (async () => {
+              try {
+                const renewed = await fetchHttpTicket(true)
+                if (disposed) return
+                connect(withTicketQuery('/dsh-kanban/events', renewed.ticket))
+              } catch (error) {
+                if (error instanceof TicketEndpointMissingError) {
+                  // The host is too old for tickets: fall back to the legacy
+                  // `?key=` transport so a version mismatch degrades instead
+                  // of breaking the board.
+                  legacyFallback = true
+                  connect(withKeyQuery('/dsh-kanban/events'))
+                  return
+                }
+                if (!disposed && onUnauthorized !== undefined) onUnauthorized()
+              }
+            })()
+          }
         }
       }
+      void (async () => {
+        try {
+          const ticket = await fetchHttpTicket()
+          if (disposed) return
+          connect(withTicketQuery('/dsh-kanban/events', ticket.ticket))
+        } catch (error) {
+          if (error instanceof TicketEndpointMissingError) {
+            legacyFallback = true
+            connect(withKeyQuery('/dsh-kanban/events'))
+            return
+          }
+          if (!disposed && onUnauthorized !== undefined) onUnauthorized()
+        }
+      })()
       return () => {
-        es.close()
+        disposed = true
+        es?.close()
       }
     },
   }
