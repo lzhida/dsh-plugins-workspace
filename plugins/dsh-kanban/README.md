@@ -92,6 +92,31 @@ allowBuilds:
 - 旧版官方包的 `dsh-taskboard*` 文件永不被本插件读取、改名或改写——两包可在同一 `DSH_HOME` 下并存（但同一 dsh profile 内仍严禁双装，见安装节的行 id 警告）。
 - 存储位置引导文件仍支持自定义数据目录（看板设置页可改）：显式配置的自定义目录优先于默认专属目录，其内容不会被搬迁触碰。
 
+## 安全模型（路由密钥校验）
+
+看板的 HTTP 路由面（`/dsh-kanban/*`）需要一枚**实例级密钥**：
+
+- 实例每次启动生成一枚 64 位随机密钥（只在内存里，不落盘），经宿主的 `tapIndex` 注入首页的 `<meta name="dsh-kanban-key">`；宿主首页本身受宿主令牌保护，同机其他进程既拿不到首页，也就拿不到密钥。
+- 面板的普通请求在请求头带 `x-dsh-kanban-key`；`EventSource`（实时刷新）与 `<img>`（附件）无法带请求头，改用 `?key=` 查询参数。
+- 缺失或不匹配的密钥一律返回 `401 {"ok":false,"error":{"code":"unauthorized",…}}`；跨站预检（OPTIONS）直接 `204`。
+- **agent 工具链路不受影响**：`kanban_*` 工具走进程内通道，不需要密钥。
+
+外部脚本调用看板接口需两步（先取密钥，再用密钥请求）：
+
+```bash
+# ① 取首页里的密钥（需要宿主令牌；Cookie 形如 dsh-auth-<会话 id>=<token>）
+KEY=$(curl -s -H "Cookie: dsh-auth-<会话 id>=<token>" http://127.0.0.1:3865/ \
+  | grep -o 'dsh-kanban-key" content="[0-9a-f]\{64\}"' | cut -d'"' -f3)
+# ② 带密钥调用
+curl -s -H "x-dsh-kanban-key: $KEY" http://127.0.0.1:3865/dsh-kanban/state
+```
+
+已知取舍：
+
+- 密钥每次实例启动轮换：实例重启后旧页面显示「凭据已失效，请刷新页面」横幅，点刷新即恢复（不会白屏，也不会继续打无效请求）。
+- `?key=` 会出现在 URL 里（浏览器历史、可能的访问日志）——这是 `EventSource` / `<img>` 这类无法带请求头的通道的固有限制。
+- 跨源图片（markdown 里的外链）不携带密钥，因此不会加载——保持上游行为，不做改动。
+
 ## 已知限制
 
 - **worktree 隔离依赖官方插件**：需宿主启用 `@deepseek-ai/dsh-experimental-forge-bundle`（内含 worktree / tool-worktree 等插件行）。缺席时任务自动降级为原目录执行（不报错），但**不会**再自建 worktree。
