@@ -8,8 +8,9 @@ pnpm-lock.yaml
 plugins/*/web/app.js
 plugins/*/client/index.js
 
-# vendored 上游源码（Apache-2.0，逐字保留，见 plugins/dsh-kanban/docs/local-changes.md）
-# 只豁免上游原样迁入的文件；本仓自有的 src/local/ 仍受 Prettier 门禁约束
+# vendored 上游源码（Apache-2.0；本包已与上游脱钩，2026-12-01 起独立演进）
+# 豁免保留：全量格式化会产生巨量 diff，破坏「与上游参考 diff」的可读性；
+# 本仓自有的 src/local/ 仍受 Prettier 门禁约束
 plugins/dsh-kanban/src/client/
 plugins/dsh-kanban/src/host/
 plugins/dsh-kanban/src/shared/

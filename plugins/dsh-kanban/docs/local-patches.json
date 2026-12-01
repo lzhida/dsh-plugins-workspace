@@ -1,5 +1,5 @@
 {
-  "note": "本仓有意改动的上游（vendored）文件清单。未登记的文件必须与上游逐字一致——逐字性由 docs/upstream-sha256.txt（上游原始哈希，永不改写）+ docs/local-sha256.txt（被改动文件的当前本地哈希）共同守住，见 src/local/package-contract.test.ts。路径相对 src/。当前登记 48 项（改名系列 1/6 卡后由 18 项扩到 48 项：包与插件身份改名使 30 个 vendored 文件与上游产生差异）。",
+  "note": "历史档案（2026-12-01 起冻结）：本包已与上游 cloader/dsh-taskboard 脱钩，不再跟随上游演进，也不再要求 vendored 文件与上游逐字一致（逐字契约测试已随脱钩退役，见 src/local/package-contract.test.ts 头注释）。本清单与其中的 upstreamSha256 字段保留为历史快照——记录截至脱钩日每一处有意改动及其上游原始哈希，供未来参考上游 diff 时重建基线；此后新增改动不再要求逐项登记，改动理由的长期留痕改记 docs/local-changes.md。路径相对 src/。冻结时登记 48 项（改名系列 1/6 卡后由 18 项扩到 48 项：包与插件身份改名使 30 个 vendored 文件与上游产生差异）。",
   "files": {
     "host/tools.ts": {
       "upstreamSha256": "fed1f60d13dc5b485232d94c21de8a1112ea984c33d938f11c5f24e304a52d44",
