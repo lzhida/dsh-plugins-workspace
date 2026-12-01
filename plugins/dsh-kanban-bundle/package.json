@@ -1,7 +1,7 @@
 {
   "name": "@zhidal/dsh-kanban-bundle",
   "description": "看板模式聚合封装包：一次安装同时装载 @zhidal/dsh-kanban（看板基座，宿主权威任务台账 + 十个 kanban_* 工具）与 @zhidal/dsh-kanban-mode（看板模式预设 + 内嵌建卡 skill + 三工具）。纯 manifest 聚合包，无业务实现。",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "license": "MIT",
   "repository": {
     "type": "git",
