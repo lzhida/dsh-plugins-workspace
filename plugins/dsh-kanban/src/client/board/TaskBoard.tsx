@@ -22,6 +22,7 @@ import { SettingsModal } from './SettingsModal.tsx'
 import { ImportModal } from './ImportModal.tsx'
 import { TemplateManager } from './TemplateManager.tsx'
 import { useAlert } from './AlertModal.tsx'
+import { isUnauthorizedText } from '../http-key.ts'
 
 /** Urgency sort rank (urgent first). */
 const URGENCY_RANK: Record<Urgency, number> = { urgent: 0, normal: 1, relaxed: 2 }
@@ -364,7 +365,16 @@ export function TaskBoard({ controller }: { controller: BoardController }) {
         </a>
       </div>
 
-      {state.error !== undefined && <div className="dsh-atb-error">{state.error}</div>}
+      {state.authExpired === true || (state.error !== undefined && isUnauthorizedText(state.error)) ? (
+        // The HTTP key gate rejected us (key rotated / stale page): one
+        // actionable banner instead of raw request errors.
+        <div className="dsh-atb-error" role="alert">
+          {t('auth.expired')}{' '}
+          <button type="button" className="dsh-atb-btn" onClick={() => window.location.reload()}>{t('auth.reload')}</button>
+        </div>
+      ) : state.error !== undefined && (
+        <div className="dsh-atb-error">{state.error}</div>
+      )}
 
       {state.secondaryOpen
         ? <SecondaryTab controller={controller} tasks={filterTasks(state, state.ledger.tasks)} />

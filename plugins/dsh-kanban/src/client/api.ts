@@ -40,6 +40,7 @@ import type {
   WorkspaceView,
 } from '../shared/api.ts'
 import type { CommentRecord, TaskSummary } from '../shared/protocol.ts'
+import { UNAUTHORIZED_PREFIX, withKeyHeaders, withKeyQuery } from './http-key.ts'
 
 /** Unwrap the envelope while keeping transport and payload failures distinct. */
 async function unwrap<T>(pending: Response | Promise<Response>, path: string, signal?: AbortSignal): Promise<T> {
@@ -58,6 +59,19 @@ async function unwrap<T>(pending: Response | Promise<Response>, path: string, si
     raw = await res.text()
   } catch (error) {
     throw new Error(`taskboard: ${path}: ${timedOut(error) ? 'response body timed out' : 'response body read failed'} (HTTP ${res.status})`, { cause: error })
+  }
+  if (res.status === 401) {
+    // The key gate answers 401 with our JSON envelope; a 401 from another
+    // layer (proxy, host auth) carries HTML or an empty body. Normalize every
+    // 401 into the canonical prefix, or the board shows a raw error instead of
+    // the refresh banner. Checked BEFORE the empty-body guard on purpose: a
+    // 401 with no body must still read as a credential failure.
+    let message = `HTTP 401 from ${path}`
+    try {
+      const parsed = JSON.parse(raw) as { error?: { message?: unknown } }
+      if (typeof parsed.error?.message === 'string') message = parsed.error.message
+    } catch { /* not JSON: keep the plain message */ }
+    throw new Error(`${UNAUTHORIZED_PREFIX}${message}`)
   }
   if (raw.trim().length === 0) throw new Error(`taskboard: ${path}: empty response body (HTTP ${res.status})`)
   let body: unknown
@@ -86,16 +100,19 @@ async function unwrap<T>(pending: Response | Promise<Response>, path: string, si
 /** Request timeout (S15: a hung fetch must never pin refreshInFlight forever). */
 const TIMEOUT_MS = 10_000
 
+/** Consecutive SSE failures before the stream gives up and asks for a reload. */
+const MAX_STREAM_FAILURES = 5
+
 async function get<T>(path: string): Promise<T> {
   const signal = AbortSignal.timeout(TIMEOUT_MS)
-  return unwrap<T>(fetch(path, { signal }), path, signal)
+  return unwrap<T>(fetch(path, { headers: withKeyHeaders(), signal }), path, signal)
 }
 
 async function post<T>(path: string, body: unknown): Promise<T> {
   const signal = AbortSignal.timeout(TIMEOUT_MS)
   return unwrap<T>(fetch(path, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: withKeyHeaders({ 'content-type': 'application/json' }),
     body: JSON.stringify(body),
     signal,
   }), path, signal)
@@ -107,7 +124,7 @@ async function uploadImage(file: Blob): Promise<AttachmentUpload> {
   const signal = AbortSignal.timeout(30_000)
   return unwrap<AttachmentUpload>(fetch(path, {
     method: 'POST',
-    headers: { 'content-type': file.type, 'x-dsh-kanban-upload': '1' },
+    headers: withKeyHeaders({ 'content-type': file.type, 'x-dsh-kanban-upload': '1' }),
     body: file,
     signal,
   }), path, signal)
@@ -171,7 +188,7 @@ export interface TaskboardClient {
   /** Model catalog and agent preset roster (0.5.5). */
   modelCatalog(): Promise<ModelCatalogResponse>
   /** Subscribe to change frames; the disposer stops the stream. */
-  stream(onChange: (event: ChangeEvent) => void, onGap: () => void): () => void
+  stream(onChange: (event: ChangeEvent) => void, onGap: () => void, onUnauthorized?: () => void): () => void
 }
 
 /** Build the client over fetch + EventSource. */
@@ -221,16 +238,23 @@ export function createClient(): TaskboardClient {
       const signal = AbortSignal.timeout(120_000)
       return unwrap<StorageMigrationResult>(fetch(path, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: withKeyHeaders({ 'content-type': 'application/json' }),
         body: JSON.stringify({ directory }),
         signal,
       }), path, signal)
     },
     promptCompletions: () => get<PromptCompletionsResponse>('/dsh-kanban/prompt-completions'),
     modelCatalog: () => get<ModelCatalogResponse>('/dsh-kanban/model-catalog'),
-    stream(onChange, onGap) {
-      const es = new EventSource('/dsh-kanban/events')
+    stream(onChange, onGap, onUnauthorized) {
+      const es = new EventSource(withKeyQuery('/dsh-kanban/events'))
       let revision: number | undefined
+      // The EventSource API hides the HTTP status. Per the HTML spec a
+      // non-2xx response fails the connection: the browser reports CLOSED
+      // and does NOT reconnect. Some proxies answer differently (the stream
+      // is torn down but the browser retries), so count consecutive failures
+      // and stop after a few attempts — a rotated key must not hammer the
+      // gate forever. A successful reconnect resets the counter.
+      let failures = 0
       const hello = (event: MessageEvent): void => {
         let payload: { revision: number }
         try { payload = JSON.parse(event.data) as { revision: number } } catch { return } // malformed frame → ignore
@@ -247,7 +271,19 @@ export function createClient(): TaskboardClient {
       }
       es.addEventListener('hello', hello as EventListener)
       es.addEventListener('change', change as EventListener)
-      es.onerror = () => { /* EventSource auto-reconnects; hello re-checks the gap */ }
+      es.onopen = () => { failures = 0 }
+      es.onerror = () => {
+        failures += 1
+        // CLOSED means the server rejected the connection for good; a run of
+        // failures means the key no longer works (the browser keeps retrying
+        // on its own). Either way auto-reconnect will not recover: surface it
+        // so the board can ask for a reload. A single network blip keeps the
+        // stream alive.
+        if (es.readyState === EventSource.CLOSED || failures >= MAX_STREAM_FAILURES) {
+          es.close()
+          if (onUnauthorized !== undefined) onUnauthorized()
+        }
+      }
       return () => {
         es.close()
       }

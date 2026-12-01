@@ -233,6 +233,10 @@ export const zh = {
   // ── alert modal ───────────────────────────────────────────────────
   'alert.ok': '知道了',
 
+  // ── auth banner (HTTP key gate) ───────────────────────────────────
+  'auth.expired': '连接凭据已失效（实例重启或密钥已轮换），请刷新页面重新载入。',
+  'auth.reload': '刷新页面',
+
   // ── diff view (TaskDetail) ────────────────────────────────────────
   'diff.commit': '提交 {hash}',
   'diff.file': '文件 {path}',

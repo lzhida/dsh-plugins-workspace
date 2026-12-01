@@ -231,6 +231,10 @@ export const en: TaskboardDict = {
   // ── alert modal ───────────────────────────────────────────────────
   'alert.ok': 'Got it',
 
+  // ── auth banner (HTTP key gate) ───────────────────────────────────
+  'auth.expired': 'Session credentials expired (the instance restarted or its key rotated). Reload this page to continue.',
+  'auth.reload': 'Reload page',
+
   // ── diff view (TaskDetail) ────────────────────────────────────────
   'diff.commit': 'Commit {hash}',
   'diff.file': 'File {path}',

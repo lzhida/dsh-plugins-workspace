@@ -13,6 +13,7 @@ import type { ChecklistItem, TaskLedger, TaskRecord, Urgency } from '../shared/p
 import { emptyLedger } from '../shared/protocol.ts'
 import type { TaskboardClient } from './api.ts'
 import type { SessionJumpResult } from './session-jump.ts'
+import { isUnauthorizedFailure, UNAUTHORIZED_PREFIX } from './http-key.ts'
 import { translate } from './i18n/runtime.ts'
 
 /** View filters over the ledger. */
@@ -102,6 +103,8 @@ export interface ControllerState {
   templatePrefill?: TaskTemplateSpec
   /** Transient error surface (action failures); cleared on next success. */
   error?: string
+  /** The HTTP key gate rejected us (key rotated / stale page); only a reload helps. */
+  authExpired?: boolean
 }
 
 /** Instantiate the default state (view state hydrated from localStorage). */
@@ -181,6 +184,20 @@ export class BoardController {
     this.emit()
   }
 
+  /**
+   * Route a failed action through the auth gate first: a rejected key is a
+   * credential failure, not an action error — the board shows the single
+   * refresh banner instead of a raw message, and no further writes are
+   * attempted.
+   */
+  private reportError(error: unknown): void {
+    if (isUnauthorizedFailure(error)) {
+      this.setState({ authExpired: true, error: undefined })
+      return
+    }
+    this.setState({ error: error instanceof Error ? error.message : String(error) })
+  }
+
   /** Start subscriptions; call once after construction. */
   start(): void {
     void this.refresh()
@@ -193,11 +210,17 @@ export class BoardController {
         void this.refresh()
       },
       () => { void this.refresh() },
+      // The key gate rejected the SSE connection for good (the EventSource
+      // closed instead of reconnecting): stop refetching, show the banner.
+      () => { this.setState({ authExpired: true }) },
     )
   }
 
   /** Full refetch (state + workspaces + open detail). */
   async refresh(): Promise<void> {
+    // Once the key gate has rejected us, refetching is pointless request
+    // spam: the SSE gap/loop keeps calling in here. Only a reload helps.
+    if (this.state.authExpired === true) return
     if (this.refreshInFlight !== undefined) return this.refreshInFlight
     this.refreshInFlight = (async () => {
       try {
@@ -241,13 +264,23 @@ export class BoardController {
           } else {
             errors.push(`workspaces: ${workspacesResult.reason instanceof Error ? workspacesResult.reason.message : String(workspacesResult.reason)}`)
           }
+          if (errors.some(message => message.includes(UNAUTHORIZED_PREFIX))) {
+            // 401 from the key gate: swap the raw message for the auth state
+            // (the board renders a dedicated reload banner for it).
+            this.setState({ authExpired: true, error: undefined })
+            return
+          }
           patch.error = errors.length > 0 ? errors.join('; ') : undefined
           this.setState(patch)
           if (resetWorkspaceFilter) this.persistView()
           if (ledgerResult.status !== 'fulfilled' || this.seenRevision === undefined || ledgerResult.value.revision >= this.seenRevision) break
         }
       } catch (error) {
-        this.setState({ error: error instanceof Error ? error.message : String(error) })
+        if (isUnauthorizedFailure(error)) {
+          this.setState({ authExpired: true, error: undefined })
+          return
+        }
+        this.reportError(error)
       } finally {
         this.refreshInFlight = undefined
       }
@@ -514,7 +547,7 @@ export class BoardController {
       await this.refresh()
       return summary.id
     } catch (error) {
-      this.setState({ error: error instanceof Error ? error.message : String(error) })
+      this.reportError(error)
       return undefined
     }
   }
@@ -527,7 +560,7 @@ export class BoardController {
       await this.refresh()
       return true
     } catch (error) {
-      this.setState({ error: error instanceof Error ? error.message : String(error) })
+      this.reportError(error)
       return false
     }
   }
@@ -540,7 +573,7 @@ export class BoardController {
       this.setState({ sessionArchive: { taskId: id, result } })
       await this.refresh()
     } catch (error) {
-      this.setState({ error: error instanceof Error ? error.message : String(error) })
+      this.reportError(error)
     }
   }
 
@@ -555,7 +588,7 @@ export class BoardController {
       if (result.sessionArchive !== undefined) this.setState({ sessionArchive: { taskId: id, result: result.sessionArchive } })
       await this.refresh()
     } catch (error) {
-      this.setState({ error: error instanceof Error ? error.message : String(error) })
+      this.reportError(error)
     }
   }
 
@@ -573,7 +606,7 @@ export class BoardController {
       await this.refresh()
       return true
     } catch (error) {
-      this.setState({ error: error instanceof Error ? error.message : String(error) })
+      this.reportError(error)
       return false
     }
   }
@@ -584,7 +617,7 @@ export class BoardController {
       await this.client.update(task.id, { ifVersion: task.version, blocked: !task.blocked })
       await this.refresh()
     } catch (error) {
-      this.setState({ error: error instanceof Error ? error.message : String(error) })
+      this.reportError(error)
     }
   }
 
@@ -602,7 +635,7 @@ export class BoardController {
       await this.client.update(task.id, { ifVersion: task.version, checklist: items })
       await this.refresh()
     } catch (error) {
-      this.setState({ error: error instanceof Error ? error.message : String(error) })
+      this.reportError(error)
     }
   }
 
@@ -611,7 +644,7 @@ export class BoardController {
     try {
       return await this.client.diff(taskId, query)
     } catch (error) {
-      this.setState({ error: error instanceof Error ? error.message : String(error) })
+      this.reportError(error)
       return undefined
     }
   }
@@ -626,7 +659,7 @@ export class BoardController {
       await this.refresh()
       return true
     } catch (error) {
-      this.setState({ error: error instanceof Error ? error.message : String(error) })
+      this.reportError(error)
       return false
     }
   }
@@ -643,7 +676,7 @@ export class BoardController {
       await this.refresh()
       return true
     } catch (error) {
-      this.setState({ error: error instanceof Error ? error.message : String(error) })
+      this.reportError(error)
       return false
     }
   }
@@ -653,7 +686,7 @@ export class BoardController {
     try {
       return await this.client.uploadImage(file)
     } catch (error) {
-      this.setState({ error: error instanceof Error ? error.message : String(error) })
+      this.reportError(error)
       return undefined
     }
   }
@@ -664,7 +697,7 @@ export class BoardController {
       await this.client.run(id, reuse ? { reuse: true } : {})
       await this.refresh()
     } catch (error) {
-      this.setState({ error: error instanceof Error ? error.message : String(error) })
+      this.reportError(error)
     }
   }
 
@@ -674,7 +707,7 @@ export class BoardController {
       await this.client.cancel(id)
       await this.refresh()
     } catch (error) {
-      this.setState({ error: error instanceof Error ? error.message : String(error) })
+      this.reportError(error)
     }
   }
 
@@ -691,6 +724,9 @@ export class BoardController {
         ? { ok: true, noop: true }
         : value.results !== undefined ? { ok: true, results: value.results } : { ok: true }
     } catch (error) {
+      // A rejected key is a credential failure, not a merge failure: raise the
+      // auth banner first, then report the outcome to the caller.
+      if (isUnauthorizedFailure(error)) this.reportError(error)
       return { ok: false, error: error instanceof Error ? error.message : String(error) }
     }
   }
@@ -705,6 +741,9 @@ export class BoardController {
       await this.refresh()
       return value.branchError !== undefined ? { ok: true, branchError: value.branchError } : { ok: true }
     } catch (error) {
+      // A rejected key is a credential failure, not a worktree failure: raise
+      // the auth banner first, then report the outcome to the caller.
+      if (isUnauthorizedFailure(error)) this.reportError(error)
       return { ok: false, error: error instanceof Error ? error.message : String(error) }
     }
   }
@@ -714,7 +753,7 @@ export class BoardController {
     this.setState({ diagOpen: true })
     void this.client.diagnostics()
       .then(diagnostics => this.setState({ diagnostics }))
-      .catch(error => this.setState({ error: error instanceof Error ? error.message : String(error) }))
+      .catch(error => { this.reportError(error) })
   }
 
   /** Close the ⚙ diagnostics panel. */
@@ -739,7 +778,7 @@ export class BoardController {
       await this.refresh()
       return value
     } catch (error) {
-      this.setState({ error: error instanceof Error ? error.message : String(error) })
+      this.reportError(error)
       return undefined
     }
   }
@@ -749,7 +788,7 @@ export class BoardController {
     this.setState({ settingsOpen: true })
     void this.client.storage()
       .then(storage => this.setState({ storage, error: undefined }))
-      .catch(error => this.setState({ error: error instanceof Error ? error.message : String(error) }))
+      .catch(error => { this.reportError(error) })
   }
 
   /** Close the board-settings modal. */
@@ -766,7 +805,7 @@ export class BoardController {
       await this.refresh()
       return true
     } catch (error) {
-      this.setState({ error: error instanceof Error ? error.message : String(error) })
+      this.reportError(error)
       return false
     }
   }
@@ -778,7 +817,7 @@ export class BoardController {
       this.setState({ storage, error: undefined })
       return true
     } catch (error) {
-      this.setState({ error: error instanceof Error ? error.message : String(error) })
+      this.reportError(error)
       return false
     }
   }
@@ -793,7 +832,7 @@ export class BoardController {
       await this.refresh()
       return true
     } catch (error) {
-      this.setState({ error: error instanceof Error ? error.message : String(error) })
+      this.reportError(error)
       return false
     }
   }
@@ -810,7 +849,7 @@ export class BoardController {
       const diagnostics = await this.client.diagnostics()
       this.setState({ diagnostics, error: undefined })
     } catch (error) {
-      this.setState({ error: error instanceof Error ? error.message : String(error) })
+      this.reportError(error)
     }
   }
 
@@ -821,7 +860,7 @@ export class BoardController {
       if (purge) this.setState({ selectedId: undefined })
       await this.refresh()
     } catch (error) {
-      this.setState({ error: error instanceof Error ? error.message : String(error) })
+      this.reportError(error)
     }
   }
 
@@ -849,7 +888,7 @@ export class BoardController {
       })
       await this.refresh()
     } catch (error) {
-      this.setState({ error: error instanceof Error ? error.message : String(error) })
+      this.reportError(error)
     }
   }
 
@@ -861,7 +900,7 @@ export class BoardController {
       this.setState({ templates: value.templates, error: undefined })
       return value.templates
     } catch (error) {
-      this.setState({ error: error instanceof Error ? error.message : String(error) })
+      this.reportError(error)
       return []
     }
   }
@@ -887,7 +926,7 @@ export class BoardController {
       await this.loadTemplates()
       return true
     } catch (error) {
-      this.setState({ error: error instanceof Error ? error.message : String(error) })
+      this.reportError(error)
       return false
     }
   }
@@ -898,7 +937,7 @@ export class BoardController {
       await this.client.templateDelete(id)
       await this.loadTemplates()
     } catch (error) {
-      this.setState({ error: error instanceof Error ? error.message : String(error) })
+      this.reportError(error)
     }
   }
 
@@ -948,7 +987,7 @@ export class BoardController {
       const value = await this.client.importPreview(file)
       return value.plan
     } catch (error) {
-      this.setState({ error: error instanceof Error ? error.message : String(error) })
+      this.reportError(error)
       return undefined
     }
   }
@@ -960,7 +999,7 @@ export class BoardController {
       await this.refresh()
       return value
     } catch (error) {
-      this.setState({ error: error instanceof Error ? error.message : String(error) })
+      this.reportError(error)
       return undefined
     }
   }
@@ -975,7 +1014,7 @@ export class BoardController {
       const body = JSON.stringify(ledger, null, 2)
       this.download(name, body, 'application/json')
     } catch (error) {
-      this.setState({ error: error instanceof Error ? error.message : String(error) })
+      this.reportError(error)
     }
   }
 
@@ -1005,7 +1044,7 @@ export class BoardController {
       const name = `dsh-kanban-${stamp.getFullYear()}${pad(stamp.getMonth() + 1)}${pad(stamp.getDate())}.csv`
       this.download(name, `\uFEFF${[header.join(','), ...rows].join('\r\n')}`, 'text/csv')
     } catch (error) {
-      this.setState({ error: error instanceof Error ? error.message : String(error) })
+      this.reportError(error)
     }
   }
 
@@ -1020,7 +1059,7 @@ export class BoardController {
       a.click()
       setTimeout(() => URL.revokeObjectURL(url), 5_000)
     } catch (error) {
-      this.setState({ error: error instanceof Error ? error.message : String(error) })
+      this.reportError(error)
     }
   }
 }

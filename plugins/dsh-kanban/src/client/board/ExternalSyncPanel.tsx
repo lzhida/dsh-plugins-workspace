@@ -3,6 +3,7 @@ import { useT } from '../i18n/runtime.ts'
 import type { ExternalProject, ExternalSyncStatus, ProviderDescriptor } from '../../shared/external.ts'
 import type { WorkspaceView } from '../../shared/api.ts'
 import { externalRequest, externalTypeLabel } from '../external-api.ts'
+import { isUnauthorizedFailure, withKeyHeaders } from '../http-key.ts'
 
 type Status = ExternalSyncStatus
 function ScopePicker({ value, projects, loaded, onChange, t }: { value: string; projects: ExternalProject[]; loaded: boolean; onChange: (value: string) => void; t: (key: string) => string }) {
@@ -67,29 +68,55 @@ export function ExternalSyncPanel() {
   }
   useEffect(() => {
     let active = true
-    void Promise.all([externalRequest<Status>(''), fetch('/dsh-kanban/workspaces').then(r => r.json())]).then(([s, ws]) => {
-      if (!active) return
-      setStatus(s); setWorkspaces(ws.value ?? [])
-      const c = s.config
-      if (c) {
-        setProviderId(c.provider); setAuthMode(c.authMode); setItemTypes(c.itemTypes); setSettings(c.settings)
-        setCredentials(s.credentialValues ?? {})
-        setMappingMode(c.mappingMode ?? 'project')
-        setIncludeUnmapped(c.includeUnmapped ?? false)
-        setImportStatus(c.importStatus ?? 'backlog')
-        setReuseLogin(c.provider !== 'zentao' || c.account === (s.credentialValues?.username ?? '').trim())
-        setBaseUrl(c.baseUrl); setAccount(c.account); setSince(c.since); setIntervalMinutes(String(c.intervalMinutes)); setMappings(c.provider === 'zentao' && !c.mappingMode ? [] : c.mappings)
-      } else if (s.providers?.[0]) selectProvider(s.providers[0])
-    }).catch(e => { if (active) setMessage(String(e.message)) })
+    // withKeyHeaders() throws when the page carries no key (stale page).
+    // It must run inside the async body: a synchronous throw here would
+    // escape the effect and unmount the whole React tree (no ErrorBoundary).
+    void (async () => {
+      try {
+        const headers = withKeyHeaders()
+        const [s, ws] = await Promise.all([
+          externalRequest<Status>(''),
+          fetch('/dsh-kanban/workspaces', { headers }).then(r => r.json()),
+        ])
+        if (!active) return
+        setStatus(s); setWorkspaces(ws.value ?? [])
+        const c = s.config
+        if (c) {
+          setProviderId(c.provider); setAuthMode(c.authMode); setItemTypes(c.itemTypes); setSettings(c.settings)
+          setCredentials(s.credentialValues ?? {})
+          setMappingMode(c.mappingMode ?? 'project')
+          setIncludeUnmapped(c.includeUnmapped ?? false)
+          setImportStatus(c.importStatus ?? 'backlog')
+          setReuseLogin(c.provider !== 'zentao' || c.account === (s.credentialValues?.username ?? '').trim())
+          setBaseUrl(c.baseUrl); setAccount(c.account); setSince(c.since); setIntervalMinutes(String(c.intervalMinutes)); setMappings(c.provider === 'zentao' && !c.mappingMode ? [] : c.mappings)
+        } else if (s.providers?.[0]) selectProvider(s.providers[0])
+      } catch (e) {
+        if (!active) return
+        // A missing key (stale page) is a credential failure, not an action
+        // error: show the reload hint instead of the raw message.
+        if (isUnauthorizedFailure(e)) setMessage(t('auth.expired'))
+        else setMessage(e instanceof Error ? e.message : String(e))
+      }
+    })()
     return () => { active = false }
-  }, [])
+  }, [t])
   useEffect(() => {
     let active = true
+    let stopped = false
     const timer = setInterval(() => {
-      void externalRequest<Status>('').then(s => { if (active) setStatus(s) }).catch(() => {})
+      if (stopped) return
+      void externalRequest<Status>('').then(s => { if (active) setStatus(s) }).catch(e => {
+        // A rejected key will not recover by polling: stop the timer and tell
+        // the user to reload instead of hammering the gate every 3 seconds.
+        if (isUnauthorizedFailure(e)) {
+          stopped = true
+          clearInterval(timer)
+          if (active) setMessage(t('auth.expired'))
+        }
+      })
     }, 3000)
-    return () => { active = false; clearInterval(timer) }
-  }, [])
+    return () => { active = false; stopped = true; clearInterval(timer) }
+  }, [t])
   const act = async (path: string, body: unknown = {}) => {
     setBusy(true); setAction(path); setMessage('')
     try {
