@@ -97,11 +97,11 @@ allowBuilds:
 看板的 HTTP 路由面（`/dsh-kanban/*`）需要一枚**实例级密钥**：
 
 - 实例每次启动生成一枚 64 位随机密钥（只在内存里，不落盘），经宿主的 `tapIndex` 注入首页的 `<meta name="dsh-kanban-key">`；宿主首页本身受宿主令牌保护，同机其他进程既拿不到首页，也就拿不到密钥。
-- 面板的普通请求在请求头带 `x-dsh-kanban-key`；**面板自身不再把主密钥放进 URL**。宿主为兼容 0.2.0 的客户端仍接受 `?key=` 形态，但那会进浏览器历史与日志，不建议使用。
-- 无法带请求头的通道改用**短时效只读票据**：浏览器先用请求头（不落 URL）向 `POST /dsh-kanban/ticket` 换一张票据，随后 `EventSource`（实时刷新）带 `?ticket=`，**附件图片改走 `fetch` + blob**（连查询参数也不出现）。票据 64 位随机、只在内存里、默认 60 秒过期、一次性即焚，**只允许读接口**（全部 GET 读接口：状态、工作区、附件、事件流等），**写操作一律拒绝**（返回 `401 … "ticket is read-only"`）——写操作仍必须主密钥。
-- 缺失或不匹配的密钥一律返回 `401 {"ok":false,"error":{"code":"unauthorized",…}}`；跨站预检（OPTIONS）直接 `204`；拿票据去做写操作返回 `401 … "ticket is read-only"`。
+- **所有请求都带请求头 `x-dsh-kanban-key`，URL 里不再是任何凭据**：面板请求、`fetch` 事件流（0.4.0 起用 `fetch` + `ReadableStream` 取代 `EventSource`，因为它无法自定义请求头）、附件图片（`fetch` + blob）全部走请求头。早期的 `?key=` / 短时效票据 `?ticket=` 通道已彻底移除，不会再进浏览器历史或可能被写入的访问日志。
+- 首页同时注入 `<meta name="referrer" content="no-referrer">`：即便用户手动复制链接/打开新标签，浏览器也不会把带密钥的页面地址作为 Referer 带出去。
+- 缺失或不匹配的密钥一律返回 `401 {"ok":false,"error":{"code":"unauthorized",…}}`；跨站预检（OPTIONS）直接 `204`。
 - **agent 工具链路不受影响**：`kanban_*` 工具走进程内通道，不需要密钥。
-- **宿主与客户端必须同版本发布**：0.3.0 客户端配 0.2.0 宿主时，票据端点不存在 → 事件流自动回退到旧的 `?key=` 通道（降级可用，不整板瘫）；反向（0.3.0 宿主 + 0.2.0 客户端）也安全。
+- **宿主与客户端必须同版本发布**：宿主不再识别 `?key=` / `?ticket=` 查询参数（0.2.x 客户端会失效）；客户端 0.4.0 也不再兼容旧宿主（缺 meta 直接报「凭据已失效，请刷新页面」）。
 
 外部脚本调用看板接口需两步（先取密钥，再用密钥请求）：
 
@@ -113,20 +113,17 @@ KEY=$(curl -s -H "Cookie: dsh-auth-<会话 id>=<token>" http://127.0.0.1:3865/ \
 curl -s -H "x-dsh-kanban-key: $KEY" http://127.0.0.1:3865/dsh-kanban/state
 ```
 
-只读订阅（事件流）也可用票据，避免把主密钥写进 URL：
+只读订阅（事件流）同样带请求头，不带 query：
 
 ```bash
-# ③ 用密钥换一张只读票据（60 秒有效、一次性即焚，只能 GET/HEAD）
-TICKET=$(curl -s -X POST -H "x-dsh-kanban-key: $KEY" -H 'content-type: application/json' \
-  -d '{}' http://127.0.0.1:3865/dsh-kanban/ticket | sed -E 's/.*"ticket":"([0-9a-f]{64})".*/\1/')
-# ④ 带票据订阅事件流
-curl -s -N "http://127.0.0.1:3865/dsh-kanban/events?ticket=$TICKET"
+# ③ 带密钥订阅事件流（URL 无凭据）
+curl -s -N -H "x-dsh-kanban-key: $KEY" http://127.0.0.1:3865/dsh-kanban/events
 ```
 
 已知取舍：
 
 - 密钥每次实例启动轮换：实例重启后旧页面显示「凭据已失效，请刷新页面」横幅，点刷新即恢复（不会白屏，也不会继续打无效请求）。
-- URL 里只可能出现**只读票据**（`?ticket=`）：它 60 秒过期、一次性即焚、只能读，泄露面比主密钥小得多，但仍会进入浏览器历史与可能的访问日志；票据失效时客户端会自行换发（到期前 10 秒自动续期；用后即焚，重连需换新票），连换 3 次失败才提示刷新。
+- 事件流改用 `fetch` + `ReadableStream` 自行解析 SSE 帧（浏览器 `EventSource` 无法自定义请求头），断线后自动重连；连续 5 次失败才提示刷新。
 - 跨源图片（markdown 里的外链）**直连加载、不携带任何凭据**（同源附件才走 `fetch` + blob）；保持上游行为，不做改动。
 
 ## 已知限制

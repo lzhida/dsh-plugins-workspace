@@ -1,7 +1,7 @@
 /**
  * Tests for the per-boot HTTP key gate (credential series 1/3): key
- * issuance, tapIndex meta injection, the authorization matrix, and the
- * CSRF-fence / tool-chain isolation source assertions.
+ * issuance, tapIndex meta injection (key + Referrer-Policy), the authorization
+ * matrix, and the CSRF-fence / tool-chain isolation source assertions.
  *
  * @module dsh-kanban/local/http-key-auth
  */
@@ -13,15 +13,12 @@ import type { IncomingMessage } from 'node:http';
 import {
   KEY_HEADER,
   KEY_META_NAME,
-  KEY_QUERY_PARAM,
   authorizeHttp,
   createHttpKey,
   extractRequestKey,
   injectKeyMeta,
   verifyHttpKey,
 } from './http-key-auth.ts';
-import { TICKET_QUERY_PARAM } from '../shared/http-key-contract.ts';
-import { createTicketStore } from './http-ticket.ts';
 
 const SRC_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 
@@ -64,42 +61,17 @@ describe('dsh-kanban http-key-auth', () => {
     expect(verifyHttpKey(key, `${key}${key}`)).toBe(false);
   });
 
-  it('提取请求密钥：header 优先，query 兜底，两者皆缺返回 null', () => {
+  it('提取请求密钥：只读 header，缺失或空串返回 null（0.4.0 起无 URL 通道）', () => {
     const key = createHttpKey();
-    const header = { [KEY_HEADER]: key };
-    expect(
-      extractRequestKey(
-        stubReq('GET', header),
-        urlWith('/dsh-kanban/state', `?${KEY_QUERY_PARAM}=wrong`),
-      ),
-    ).toBe(key);
-    expect(
-      extractRequestKey(
-        stubReq('GET'),
-        urlWith('/dsh-kanban/state', `?${KEY_QUERY_PARAM}=${key}`),
-      ),
-    ).toBe(key);
-    expect(
-      extractRequestKey(stubReq('GET'), urlWith('/dsh-kanban/state')),
-    ).toBeNull();
-    // An empty header value must not shadow the query.
-    expect(
-      extractRequestKey(
-        stubReq('GET', { [KEY_HEADER]: '' }),
-        urlWith('/dsh-kanban/state', `?${KEY_QUERY_PARAM}=${key}`),
-      ),
-    ).toBe(key);
+    expect(extractRequestKey(stubReq('GET', { [KEY_HEADER]: key }))).toBe(key);
+    expect(extractRequestKey(stubReq('GET'))).toBeNull();
+    expect(extractRequestKey(stubReq('GET', { [KEY_HEADER]: '' }))).toBeNull();
   });
 
-  it('授权矩阵：无密钥与错误密钥一律 401 envelope，正确密钥放行（GET/POST × header/query）', () => {
+  it('授权矩阵：无密钥/错误密钥/?key= query 一律 401，正确 header 放行（GET/POST）', () => {
     const key = createHttpKey();
     for (const method of ['GET', 'POST']) {
-      // No key.
-      const missing = authorizeHttp(
-        stubReq(method),
-        urlWith('/dsh-kanban/state'),
-        key,
-      );
+      const missing = authorizeHttp(stubReq(method), key);
       expect(missing.ok).toBe(false);
       if (!missing.ok) {
         expect(missing.status).toBe(401);
@@ -108,69 +80,43 @@ describe('dsh-kanban http-key-auth', () => {
           error: { code: 'unauthorized', message: expect.any(String) },
         });
       }
-      // Wrong key (header) and wrong key (query).
       expect(
-        authorizeHttp(
-          stubReq(method, { [KEY_HEADER]: 'wrong' }),
-          urlWith('/dsh-kanban/state'),
-          key,
-        ).ok,
+        authorizeHttp(stubReq(method, { [KEY_HEADER]: 'wrong' }), key).ok,
       ).toBe(false);
+      // ?key= is no longer a transport: a URL query never makes the gate pass.
       expect(
-        authorizeHttp(
-          stubReq(method),
-          urlWith('/dsh-kanban/state', '?key=wrong'),
-          key,
-        ).ok,
-      ).toBe(false);
-      // Correct key via header and via query.
+        urlWith('/dsh-kanban/state', `?key=${key}`).searchParams.get('key'),
+      ).toBe(key);
+      expect(authorizeHttp(stubReq(method), key).ok).toBe(false);
       expect(
-        authorizeHttp(
-          stubReq(method, { [KEY_HEADER]: key }),
-          urlWith('/dsh-kanban/state'),
-          key,
-        ).ok,
-      ).toBe(true);
-      expect(
-        authorizeHttp(
-          stubReq(method),
-          urlWith('/dsh-kanban/state', `?${KEY_QUERY_PARAM}=${key}`),
-          key,
-        ).ok,
+        authorizeHttp(stubReq(method, { [KEY_HEADER]: key }), key).ok,
       ).toBe(true);
     }
   });
 
   it('OPTIONS 预检无条件放行（跨站预检本就无法携带自定义头）', () => {
     const key = createHttpKey();
+    expect(authorizeHttp(stubReq('OPTIONS'), key).ok).toBe(true);
     expect(
-      authorizeHttp(stubReq('OPTIONS'), urlWith('/dsh-kanban/state'), key).ok,
-    ).toBe(true);
-    expect(
-      authorizeHttp(
-        stubReq('OPTIONS', { [KEY_HEADER]: 'wrong' }),
-        urlWith('/dsh-kanban/state'),
-        key,
-      ).ok,
-    ).toBe(true);
-    expect(
-      authorizeHttp(stubReq('OPTIONS'), urlWith('/dsh-kanban/state'), key).ok,
+      authorizeHttp(stubReq('OPTIONS', { [KEY_HEADER]: 'wrong' }), key).ok,
     ).toBe(true);
   });
 
-  it('SSE 与 assets 的 ?key= 形态可用（EventSource 与 <img> 无法带自定义 header）', () => {
+  it('SSE 与 assets 只认 header：URL query 里的 key 一律不生效（0.4.0 起）', () => {
     const key = createHttpKey();
-    const sseUrl = urlWith('/dsh-kanban/events', `?${KEY_QUERY_PARAM}=${key}`);
-    expect(authorizeHttp(stubReq('GET'), sseUrl, key).ok).toBe(true);
+    const sseUrl = urlWith('/dsh-kanban/events', `?key=${key}`);
+    expect(sseUrl.searchParams.get('key')).toBe(key); // query holds the key…
+    expect(authorizeHttp(stubReq('GET'), key).ok).toBe(false); // …but the gate ignores it
     const assetUrl = urlWith(
       '/dsh-kanban/assets/00ea69b6a9882c02cfadb9db7be69768ec6629132e4bc37e968dcd9d5b0fbd67.png',
-      `?${KEY_QUERY_PARAM}=${key}`,
+      `?key=${key}`,
     );
-    expect(authorizeHttp(stubReq('GET'), assetUrl, key).ok).toBe(true);
-    // Without the query the SSE URL is rejected like any other request.
-    expect(
-      authorizeHttp(stubReq('GET'), urlWith('/dsh-kanban/events'), key).ok,
-    ).toBe(false);
+    expect(assetUrl.searchParams.get('key')).toBe(key);
+    expect(authorizeHttp(stubReq('GET'), key).ok).toBe(false);
+    // The only accepted form is the header.
+    expect(authorizeHttp(stubReq('GET', { [KEY_HEADER]: key }), key).ok).toBe(
+      true,
+    );
   });
 
   it('injectKeyMeta 把密钥 meta 插进 <head> 开标签之后', () => {
@@ -185,10 +131,39 @@ describe('dsh-kanban http-key-auth', () => {
     expect(out.indexOf('charset')).toBeGreaterThan(out.indexOf(KEY_META_NAME));
   });
 
-  it('injectKeyMeta 幂等：已含 meta 的页面原样返回', () => {
+  it('injectKeyMeta 同时注入 strict Referrer-Policy meta', () => {
     const key = createHttpKey();
-    const html = `<html><head><meta name="${KEY_META_NAME}" content="${key}"></head></html>`;
+    const html =
+      '<!doctype html><html><head><meta charset="utf-8"></head><body></body></html>';
+    const out = injectKeyMeta(html, key);
+    expect(out).toContain('<meta name="referrer" content="no-referrer">');
+    expect(out.indexOf('name="referrer"')).toBeGreaterThan(
+      html.indexOf('<head>'),
+    );
+  });
+
+  it('injectKeyMeta 幂等：已含两个 meta 的页面原样返回', () => {
+    const key = createHttpKey();
+    const html = `<html><head><meta name="${KEY_META_NAME}" content="${key}"><meta name="referrer" content="no-referrer"></head></html>`;
     expect(injectKeyMeta(html, key)).toBe(html);
+  });
+
+  it('injectKeyMeta 改写宿主已有的 permissive referrer meta（含单引号/大写）', () => {
+    const key = createHttpKey();
+    for (const existing of [
+      `<meta name="referrer" content="origin">`,
+      `<META NAME='referrer' CONTENT='unsafe-url'>`,
+      `<meta content="no-referrer-when-downgrade" name="referrer">`,
+    ]) {
+      const html = `<html><head>${existing}</head></html>`;
+      const out = injectKeyMeta(html, key);
+      expect(out.match(/name\s*=\s*(["'])referrer\1/gi)?.length ?? 0).toBe(1); // rewritten, not duplicated
+      expect(out).toMatch(/name\s*=\s*(["'])referrer\1/i);
+      expect(out).toMatch(/content\s*=\s*(["'])no-referrer\1/i);
+      expect(out).not.toMatch(
+        /content\s*=\s*(["'])(origin|unsafe-url|no-referrer-when-downgrade)\1/i,
+      );
+    }
   });
 
   it('injectKeyMeta 对无 <head> 的输入原样返回（防御）', () => {
@@ -210,64 +185,9 @@ describe('dsh-kanban http-key-auth', () => {
     expect(tools).not.toContain('KEY_HEADER');
   });
 
-  it('只读票据：GET/HEAD 放行，其他方法被拒（read-only）', () => {
-    const key = createHttpKey();
-    const tickets = createTicketStore();
-    const urlFor = (): URL =>
-      urlWith(
-        '/dsh-kanban/events',
-        `?${TICKET_QUERY_PARAM}=${tickets.issue().ticket}`,
-      );
-    // Each ticket is single-use: issue a fresh one per request.
-    expect(authorizeHttp(stubReq('GET'), urlFor(), key, { tickets }).ok).toBe(
-      true,
-    );
-    expect(authorizeHttp(stubReq('HEAD'), urlFor(), key, { tickets }).ok).toBe(
-      true,
-    );
-    const write = authorizeHttp(stubReq('POST'), urlFor(), key, { tickets });
-    expect(write.ok).toBe(false);
-    expect(write.ok === false ? write.fail.error.message : '').toBe(
-      'ticket is read-only',
-    );
-  });
-
-  it('只读票据：无效票据按无凭据处理；主密钥仍然全权限', () => {
-    const key = createHttpKey();
-    const tickets = createTicketStore();
-    const badUrl = urlWith(
-      '/dsh-kanban/events',
-      `?${TICKET_QUERY_PARAM}=${'f'.repeat(64)}`,
-    );
-    expect(authorizeHttp(stubReq('GET'), badUrl, key, { tickets }).ok).toBe(
-      false,
-    );
-    expect(authorizeHttp(stubReq('GET'), badUrl, key).ok).toBe(false);
-    const keyUrl = urlWith('/dsh-kanban/tasks', `?${KEY_QUERY_PARAM}=${key}`);
-    expect(authorizeHttp(stubReq('POST'), keyUrl, key, { tickets }).ok).toBe(
-      true,
-    );
-  });
-
-  it('过期票据被拒绝（时钟可注入，无需等待）', () => {
-    const key = createHttpKey();
-    let clock = 1_000;
-    const tickets = createTicketStore({ ttlMs: 100, now: () => clock });
-    const issued = tickets.issue();
-    const ticketUrl = urlWith(
-      '/dsh-kanban/events',
-      `?${TICKET_QUERY_PARAM}=${issued.ticket}`,
-    );
-    // Advance past expiry before the ticket is ever used: it must be refused.
-    clock = 1_100;
-    expect(authorizeHttp(stubReq('GET'), ticketUrl, key, { tickets }).ok).toBe(
-      false,
-    );
-  });
-
-  it('票据签发端点在 routes 中注册', () => {
+  it('票据机制已移除：routes 源码不再注册 /ticket 端点', () => {
     const routes = readFileSync(join(SRC_DIR, 'host', 'routes.ts'), 'utf8');
-    expect(routes).toContain('ROUTE_PREFIX}/ticket');
-    expect(routes).toContain('options.tickets.issue()');
+    expect(routes).not.toContain('ROUTE_PREFIX}/ticket');
+    expect(routes).not.toContain('options.tickets');
   });
 });

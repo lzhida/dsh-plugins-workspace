@@ -42,7 +42,6 @@ import { STORAGE_CONFIG_FILE, StorageCoordinator } from './host/storage.ts'
 import { createBoardService } from './local/board-service.ts'
 import { PLUGIN_HOME_SEGMENTS, relocateRootDataFiles, relocateRootHomeFiles } from './local/data-relocate.ts'
 import { createHttpKey, injectKeyMeta } from './local/http-key-auth.ts'
-import { createTicketStore } from './local/http-ticket.ts'
 
 /** Ledger file name under the active taskboard data directory. */
 export const LEDGER_FILE = 'dsh-kanban.json'
@@ -362,21 +361,16 @@ export function apply(ctx: Context): void {
       // Per-boot HTTP key (credential series 1/3): memory only, never
       // persisted — a restart rotates it, minimizing any leak window.
       const httpKey = createHttpKey()
-      // Read-only tickets (leak-surface series 1/2): the header-less SSE
-      // channel exchanges the key for a short-lived ticket, so the long-lived
-      // key never travels in a URL. Memory only, same lifetime as the key.
-      const tickets = createTicketStore()
       let disposeRoutes: (() => void) | undefined
       agentCtx.inject(['webServer'], (webCtx: Context) => {
-        // Hand the key to authenticated GUI pages: the host index sits
-        // behind the webserver token gate, so an unauthenticated local
-        // process cannot read it and cannot learn the key.
+        // Hand the key (and a strict Referrer-Policy meta) to authenticated
+        // GUI pages: the host index sits behind the webserver token gate, so
+        // an unauthenticated local process cannot read it or learn the key.
         agentDisposers.push(webCtx.webServer.tapIndex(html => injectKeyMeta(html, httpKey)))
         disposeRoutes = registerTaskboardRoutes(webCtx, {
           store,
           externalSync,
           httpKey,
-          tickets,
           workspaces: workspaceFace(wsCtx.workspaceRegistry),
           now,
           maxConcurrent,

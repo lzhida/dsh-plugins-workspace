@@ -210,8 +210,8 @@ export class BoardController {
         void this.refresh()
       },
       () => { void this.refresh() },
-      // The key gate rejected the SSE connection for good (the EventSource
-      // closed instead of reconnecting): stop refetching, show the banner.
+      // The key gate rejected the change stream for good (the fetch-backed
+      // stream closed after bounded retries): stop refetching, show the banner.
       () => { this.setState({ authExpired: true }) },
     )
   }
