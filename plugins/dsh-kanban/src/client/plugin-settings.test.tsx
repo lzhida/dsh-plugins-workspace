@@ -16,7 +16,7 @@ import type { BoardController, ControllerState } from './controller.ts'
 import { translate } from './i18n/runtime.ts'
 import { UNAUTHORIZED_PREFIX } from './http-key.ts'
 import type { UpdateSettingsBody } from '../shared/api.ts'
-import { DEFAULT_BRANCH_NAME_PREFIX, MAX_COMPLETED_DISPLAY_LIMIT, emptyLedger, type BoardSettings } from '../shared/protocol.ts'
+import { DEFAULT_BRANCH_NAME_PREFIX, emptyLedger, type BoardSettings } from '../shared/protocol.ts'
 
 interface FakeOptions {
   /** Settings the fake ledger carries (the form's baseline). */
@@ -25,7 +25,7 @@ interface FakeOptions {
   error?: string
   /** The key gate rejected us (rotated key / stale page). */
   authExpired?: boolean
-  /** `updateSettings` resolves false → the write is rejected. */
+  /** `updateSettings` rejects → mirrors the real controller's failure path. */
   updateRejected?: boolean
 }
 
@@ -35,16 +35,31 @@ interface FakeHandle {
   sent: UpdateSettingsBody[]
 }
 
+/** The controller members these surfaces actually call. */
+type UsedController = Pick<
+  BoardController,
+  | 'getSnapshot'
+  | 'subscribe'
+  | 'loadStorage'
+  | 'fetchModelCatalog'
+  | 'fetchPresetCatalog'
+  | 'dismissStorageNotice'
+  | 'checkStorage'
+  | 'migrateStorage'
+  | 'updateSettings'
+>
+
 /**
- * A controller double whose snapshot carries every `ControllerState` field the
- * type demands — a missing field is a compile error here, so the fake cannot
- * drift away from the real shape without the suite noticing.
+ * A controller double. The snapshot is typed as `ControllerState`, so a field
+ * added to (or removed from) the real state breaks the build here; the members
+ * are checked against `UsedController`, so a changed signature does too. Only
+ * the remaining members are cast away — nothing is stubbed blindly.
  */
 function fakeController(options: FakeOptions = {}): FakeHandle {
   const listeners = new Set<() => void>()
   const sent: UpdateSettingsBody[] = []
   let settings: BoardSettings = { ...(options.settings ?? {}) }
-  const build = (): ControllerState => ({
+  const build = (override: Partial<ControllerState> = {}): ControllerState => ({
     ledger: { ...emptyLedger(), settings },
     workspaces: [],
     filters: { urgencies: [] },
@@ -63,11 +78,15 @@ function fakeController(options: FakeOptions = {}): FakeHandle {
     importOpen: false,
     error: options.error,
     authExpired: options.authExpired,
+    ...override,
   })
   // useSyncExternalStore requires a cached snapshot: the real controller
   // returns the same object until the next state write, so the fake must too.
   let snapshot = build()
-  const controller = {
+  const emit = (): void => {
+    for (const notify of listeners) notify()
+  }
+  const used: UsedController = {
     getSnapshot: () => snapshot,
     subscribe: (notify: () => void) => {
       listeners.add(notify)
@@ -81,14 +100,21 @@ function fakeController(options: FakeOptions = {}): FakeHandle {
     migrateStorage: async () => true,
     updateSettings: async (body: UpdateSettingsBody) => {
       sent.push(body)
-      if (options.updateRejected === true) return false
+      if (options.updateRejected === true) {
+        // Mirror `controller.updateSettings`: the catch routes the failure
+        // through `reportError` (which parks it in `state.error`, or flips
+        // `authExpired` for a rejected key) and only then resolves false.
+        snapshot = build({ error: 'disk on fire' })
+        emit()
+        return false
+      }
       settings = { ...settings, ...body } as BoardSettings
       snapshot = build()
-      for (const notify of listeners) notify()
+      emit()
       return true
     },
-  } as unknown as BoardController
-  return { controller, sent }
+  }
+  return { controller: used as unknown as BoardController, sent }
 }
 
 /** The footer save button (the last button of the settings footer). */
@@ -98,9 +124,15 @@ function saveButton(container: HTMLElement): HTMLButtonElement {
   return buttons[buttons.length - 1] as HTMLButtonElement
 }
 
-/** The completed-display limit input (the only number input bounded by it). */
+/**
+ * The completed-display limit input, located by its section heading rather
+ * than by a magic `max` value (several number inputs share bounds ranges).
+ */
 function completedLimitInput(container: HTMLElement): HTMLInputElement {
-  return container.querySelector(`input[type="number"][max="${MAX_COMPLETED_DISPLAY_LIMIT}"]`) as HTMLInputElement
+  const heading = translate('set.completedLimit.heading')
+  const section = [...container.querySelectorAll('.dsh-atb-diag-sec')]
+    .find(candidate => candidate.querySelector('h4')?.textContent === heading)
+  return section?.querySelector('input[type="number"]') as HTMLInputElement
 }
 
 afterEach(() => {
@@ -130,10 +162,13 @@ describe('dsh-kanban', () => {
     const { container } = render(<PluginSettingsView view="page" />)
 
     expect(container.querySelector('.dsh-atb-plugin-settings')).not.toBeNull()
-    // The settings sections render as diagnostic sections (dependency gates,
-    // language, workspace, branch naming, sync, model, permission, schedule,
-    // completed limit, storage).
-    expect(container.querySelectorAll('.dsh-atb-diag-sec').length).toBeGreaterThanOrEqual(8)
+    // Eleven sections from the shared form plus the external-sync panel; the
+    // count is pinned so a dropped section cannot slip through.
+    expect(container.querySelectorAll('.dsh-atb-diag-sec').length).toBe(12)
+    const headings = [...container.querySelectorAll('.dsh-atb-diag-sec h4')].map(h4 => h4.textContent)
+    expect(headings).toContain(translate('set.completedLimit.heading'))
+    expect(headings).toContain(translate('set.storage.heading'))
+    expect(headings).toContain(translate('set.sync.heading'))
     expect(controller.loadStorage).toHaveBeenCalledTimes(1)
   })
 
@@ -151,7 +186,7 @@ describe('dsh-kanban', () => {
     const { container } = render(<PluginSettingsView view="page" />)
 
     const limit = completedLimitInput(container)
-    expect(limit).not.toBeNull()
+    expect(limit).toBeTruthy()
     expect(saveButton(container).disabled).toBe(true)
 
     fireEvent.change(limit, { target: { value: '51' } })
@@ -163,10 +198,11 @@ describe('dsh-kanban', () => {
     await waitFor(() => { expect(saveButton(container).disabled).toBe(true) })
   })
 
-  it('保存失败时在详情页给出可见反馈', async () => {
+  it('保存被拒时详情页显示控制器记录的错误', async () => {
     // The detail page opens independently of the side panel, so a rejected
-    // write must not vanish into the controller's state: the form shows its
-    // own failure banner next to the save control.
+    // write must not vanish: the controller parks the message in `state.error`
+    // and the shared banner renders it. This is the only reachable failure
+    // path — `reportError` always writes either `error` or `authExpired`.
     const { controller } = fakeController({ settings: { completedDisplayLimit: 50 }, updateRejected: true })
     setBoardController(controller)
     const { container } = render(<PluginSettingsView view="page" />)
@@ -177,7 +213,7 @@ describe('dsh-kanban', () => {
 
     fireEvent.click(saveButton(container))
     await waitFor(() => { expect(container.querySelector('.dsh-atb-error')).not.toBeNull() })
-    expect(container.querySelector('.dsh-atb-error')?.textContent).toContain(translate('set.save.failed'))
+    expect(container.querySelector('.dsh-atb-error')?.textContent).toContain('disk on fire')
   })
 
   it('详情页在凭据失效时给出横幅与刷新引导', () => {
@@ -213,6 +249,7 @@ describe('dsh-kanban', () => {
     const { container } = render(<PluginSettingsView view="page" />)
 
     const banner = container.querySelector('.dsh-atb-error')
+    expect(banner).toBeTruthy()
     expect(banner?.textContent).toContain(translate('auth.expired'))
     expect(banner?.textContent).not.toContain(UNAUTHORIZED_PREFIX)
     expect(banner?.querySelector('button')?.textContent).toBe(translate('auth.reload'))
@@ -239,7 +276,7 @@ describe('dsh-kanban', () => {
     expect(modeSelect).toBeDefined()
     fireEvent.change(modeSelect as HTMLSelectElement, { target: { value: 'prefix-id' } })
     const prefix = container.querySelector('.dsh-atb-diag-sec input.dsh-atb-input[maxlength="20"]') as HTMLInputElement
-    expect(prefix).not.toBeNull()
+    expect(prefix).toBeTruthy()
     fireEvent.change(prefix, { target: { value: 'my task' } })
     // Switching the preset alone already makes the form dirty; the prefix edit
     // keeps it dirty. Wait for the enabled save button, then save both.

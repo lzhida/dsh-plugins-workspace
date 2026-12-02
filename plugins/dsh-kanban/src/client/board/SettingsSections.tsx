@@ -91,7 +91,6 @@ export function SettingsSections({ controller }: { controller: BoardController }
   const [storagePath, setStoragePath] = useState(state.storage?.currentDirectory ?? '')
   const [storageTouched, setStorageTouched] = useState(false)
   const [storageBusy, setStorageBusy] = useState(false)
-  const [saveFailed, setSaveFailed] = useState(false)
   const maxConcurrent = Number(draftMaxConcurrent)
   const missedAfterMinutes = Number(draftMissedAfterMinutes)
   const queueMaxAgeMinutes = Number(draftQueueMaxAgeMinutes)
@@ -134,10 +133,11 @@ export function SettingsSections({ controller }: { controller: BoardController }
   }, [controller])
 
   const save = (): void => {
-    setSaveFailed(false)
+    // A rejected write is not silent: `reportError` parks it in `state.error`
+    // (or flips `authExpired`), and the banner below renders that state. No
+    // local failure flag — a local one could only fire in a state the real
+    // controller cannot produce.
     void controller.updateSettings({
-      // A failed write surfaces through `saveFailed` below; the controller also
-      // parks the message in `state.error` for the shared banner.
       branchNameMode: draftBranchMode,
       branchNamePrefix: normalizedDraftBranchPrefix,
       syncExternalSessions: draftSync,
@@ -153,7 +153,7 @@ export function SettingsSections({ controller }: { controller: BoardController }
       queueMaxAgeMinutes,
       dispatchIntervalMs,
       completedDisplayLimit: completedLimit,
-    }).then(ok => { setSaveFailed(!ok) })
+    })
   }
 
   return (
@@ -478,8 +478,6 @@ export function SettingsSections({ controller }: { controller: BoardController }
         </div>
       ) : state.error !== undefined ? (
         <div className="dsh-atb-error" role="alert">{state.error}</div>
-      ) : saveFailed ? (
-        <div className="dsh-atb-error" role="alert">{t('set.save.failed')}</div>
       ) : null}
       <div className="dsh-atb-modal-foot">
         <span className="dsh-atb-modal-hint">{dirty ? t('set.foot.dirty') : t('set.foot.clean')}</span>

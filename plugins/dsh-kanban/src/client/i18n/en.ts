@@ -543,7 +543,6 @@ export const en: TaskboardDict = {
   'set.foot.dirty': 'Unsaved changes',
   'set.foot.clean': 'Matches the current board settings',
   'set.action.save': 'Save settings',
-  'set.save.failed': 'Saving failed. Please try again.',
   'set.storage.heading': 'Data storage location',
   'set.storage.hint': 'The task ledger, templates, and image attachments live together in this directory. Changing it copies and verifies everything before switching.',
   'set.storage.loading': 'Loading the current path…',

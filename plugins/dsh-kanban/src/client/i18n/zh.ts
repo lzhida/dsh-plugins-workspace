@@ -545,7 +545,6 @@ export const zh = {
   'set.foot.dirty': '有未保存的修改',
   'set.foot.clean': '与看板当前设置一致',
   'set.action.save': '保存设置',
-  'set.save.failed': '保存失败，请重试。',
   'set.storage.heading': '数据存储位置',
   'set.storage.hint': '任务台账、模板和图片附件统一存放在此目录。修改路径会先完整复制并校验，再切换到新位置。',
   'set.storage.loading': '正在读取当前路径…',
