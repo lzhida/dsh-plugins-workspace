@@ -1,5 +1,22 @@
 # @zhidal/dsh-kanban-bundle
 
+## 0.4.0
+
+### Minor Changes
+
+- 34c5325: 移除 URL 凭据通道：事件流改用 `fetch` + `ReadableStream` 自行解析 SSE 帧（原生 `EventSource` 无法自定义请求头），所有请求统一带 `x-dsh-kanban-key` 请求头，URL 里不再出现任何凭据；删除 0.3.0 引入的短时效票据全链路（票据存储 / 签发端点 / 客户端换票），并给宿主首页注入 `<meta name="referrer" content="no-referrer">` 防止手动跳转外带地址。宿主与客户端必须同版本发布：0.2.x 的 `?key=` / 0.3.x 的 `?ticket=` 查询参数宿主均不再识别。
+- 5be7c9f: 看板设置迁移到插件详情页：插件在宿主「插件管理」的看板基座行注册 `plugins.row.config` 槽位（key 按「组合包 npm 名 `#` 行 id」规则，bundle 安装与单独安装两种形态各注册一次），行详情页出现完整设置表单（含外部会话同步面板）；侧栏面板不再保留设置入口与设置模态。设置的数据源与存储模型不变（仍走插件自己的 `GET/POST /dsh-kanban/settings(/update)`），未使用宿主 `ConfigPageForm` 通道，与官方 `dsh-mnemon` 的做法一致。保存成功后表单自动回到干净状态；分支前缀按宿主规则归一化后比对。注意：「配置」控件只在该行处于启用状态时出现。
+- b6dfc96: 会话视图新增「任务看板」页签：只显示当前会话所属工作区的任务，作用域固定（不提供跨工作区切换，也不改侧栏面板的筛选状态）。会话到工作区的归属由宿主侧新增只读路由 `GET /dsh-kanban/session-workspace` 反查（会话快照本身不带工作区字段），客户端只请求一次并在本地按工作区过滤；未绑定工作区的会话显示提示文案而非错误。
+
+  与本次同批发布的 0.4.0 还包含事件流 header-only 化（凭据不再进 URL），**宿主与客户端必须同版本发布**。
+
+### Patch Changes
+
+- Updated dependencies [34c5325]
+- Updated dependencies [5be7c9f]
+- Updated dependencies [b6dfc96]
+  - @zhidal/dsh-kanban@0.4.0
+
 ## 0.3.0
 
 ### Minor Changes
