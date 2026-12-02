@@ -1,0 +1,34 @@
+{
+  "name": "@zhidal/dsh-vitepress",
+  "description": "@zhidal/dsh-vitepress：检测项目是否为 VitePress 项目、按工作区持久化文档配置、按需在线验证（默认关闭）、会话内引导创建与侧栏配置面板。工具前缀 vitepress_*。",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18",
+    "dsh": ">=0.2.2-rc.3"
+  },
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "^4.1.0"
+  }
+}

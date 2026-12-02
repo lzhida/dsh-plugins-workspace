@@ -1,0 +1,14 @@
+# @zhidal/dsh-vitepress 插件行：单 insert patch（形态对齐 plugins/dsh-open-design）。
+#
+# 行 id 必须与入口导出的 name 一致（dsh-vitepress）。用相对路径
+# './src/index.ts'：本包是 TS 源码入口，只支持 link: 安装（Node 原生
+# type-stripping 只在 link: 下可用）。
+#
+# 这里**不**声明行级 inject：cordis 的 inject 是硬依赖，服务缺失时整个
+# fiber 停在 INACTIVE、apply 根本不执行（本仓 dsh-victauri 有专门回归护栏
+# 记录该行为）。卡 1 的插件没有任何 web 面，声明 webServer 会让它在
+# headless / CLI profile 下完全不装载。卡 4 真正注册侧栏面板数据路由时
+# 再在行上追加 `inject: [webServer]`。
+- insert:
+    - id: dsh-vitepress
+      name: './src/index.ts'

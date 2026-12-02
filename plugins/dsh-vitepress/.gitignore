@@ -1,0 +1,4 @@
+# 卡1 无客户端半区（侧栏面板在卡4 落地，届时由 scripts/build-client.ts
+# 产出 client/index.js）。这里预置忽略规则，避免将来产物误入库。
+client/index.js
+client/index.js.map
