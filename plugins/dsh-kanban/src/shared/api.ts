@@ -66,6 +66,12 @@ export type CommentRunResponse = { delivered: 'live' | 'run'; count: number; exe
  * worktree option shows the mirror badge when it exceeds 1.
  */
 export type WorkspaceView = { id: string; path: string; title: string; sessionCount: number; gitAvailable?: boolean; repoCount?: number }
+
+/**
+ * Session → workspace binding (session view board). The host resolves the
+ * mapping from the workspace registry; `title` is the workspace display name.
+ */
+export type SessionWorkspaceResponse = { workspaceId: string; title: string }
 /** Sessions currently owned by one project and eligible for explicit reuse. */
 export type ProjectSessionView = { id: string; title?: string }
 

@@ -499,6 +499,33 @@ export function registerTaskboardRoutes(ctx: Context, options: TaskboardRoutesOp
           json(res, { ok: true, value: await options.storage.status() })
           return
         }
+        // Session → workspace lookup (session view board): the workspace
+        // registry owns the session→project mapping (each workspace carries
+        // its session ids), so the answer is resolved here instead of guessed
+        // from client-side session snapshots (which carry a cwd, not a
+        // workspace id). A multi-root session can belong to several
+        // workspaces — the first match wins. Archived sessions are filtered
+        // out of `sessionIds`, so they read as "not bound" (404).
+        //
+        // First-match-wins is not a guess: the host records a session in
+        // exactly one workspace (a session's canonical cwd matches one
+        // workspace root), so the first hit is the only hit in practice.
+        if (pathname === `${ROUTE_PREFIX}/session-workspace`) {
+          const sessionId = url.searchParams.get('sessionId') ?? ''
+          if (sessionId.trim() === '') {
+            json(res, { ok: false, error: { code: 'invalid_input', message: 'sessionId is required' } }, 400)
+            return
+          }
+          for (const ws of workspaces.list()) {
+            const ids = workspaces.sessionIds?.(ws.id)
+            if (ids !== undefined && ids.includes(sessionId)) {
+              json(res, { ok: true, value: { workspaceId: ws.id, title: ws.title } })
+              return
+            }
+          }
+          json(res, { ok: false, error: { code: 'not_found', message: 'session is not bound to a workspace' } }, 404)
+          return
+        }
         await options.ready?.()
         const assetMatch = pathname.match(ASSET_RE)
         if (assetMatch !== null) {

@@ -625,8 +625,11 @@ function IsolationBlock({ task, controller }: { task: TaskRecord; controller: Bo
  * @param task - the task record.
  * @param controller - the controller.
  * @param now - current epoch ms (stale-claim highlight).
+ * @param onClose - close handler; defaults to clearing the controller
+ *   selection. The session board passes its own local close so the two
+ *   surfaces stay independent (closing here must not close the sidebar).
  */
-export function TaskDetail({ task, controller, now }: { task: TaskRecord; controller: BoardController; now?: number }) {
+export function TaskDetail({ task, controller, now, onClose }: { task: TaskRecord; controller: BoardController; now?: number; onClose?: () => void }) {
   const t = useT()
   const [comment, setComment] = useState('')
   const [commentUploading, setCommentUploading] = useState(false)
@@ -889,7 +892,7 @@ export function TaskDetail({ task, controller, now }: { task: TaskRecord; contro
                 {t('detail.action.stopExec')}
               </button>
             ))}
-          <button type="button" className="dsh-atb-detail-close" aria-label={t('shared.close')} onClick={() => controller.select(undefined)}>✕</button>
+          <button type="button" className="dsh-atb-detail-close" aria-label={t('shared.close')} onClick={() => { if (onClose !== undefined) { onClose(); return } controller.select(undefined) }}>✕</button>
         </div>
       </div>
 

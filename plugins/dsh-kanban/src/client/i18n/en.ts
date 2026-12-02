@@ -728,4 +728,10 @@ export const en: TaskboardDict = {
   "detail.deliv.execution": "Execution {id}",
   "detail.deliv.history": "Previous execution reports",
   "detail.deliv.copyFailed": "Copy failed. Select the file path and copy it manually.",
+  'session.board.title': 'Task board',
+  'session.board.loading': 'Resolving the current session workspace…',
+  'session.board.unbound': 'This session is not bound to a workspace, so no board tasks can be shown.',
+  'session.board.scope': 'Showing tasks of workspace {name} only',
+  'session.board.error': 'Failed to load the workspace',
+  'session.board.retry': 'Retry',
 }

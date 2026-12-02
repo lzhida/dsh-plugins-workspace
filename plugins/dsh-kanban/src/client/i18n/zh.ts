@@ -730,6 +730,12 @@ export const zh = {
   "detail.deliv.execution": "执行 {id}",
   "detail.deliv.history": "历史执行报告",
   "detail.deliv.copyFailed": "复制失败，请选中文件路径手动复制。",
+  'session.board.title': '任务看板',
+  'session.board.loading': '正在解析当前会话的工作区…',
+  'session.board.unbound': '当前会话未绑定工作区，无法展示看板任务。',
+  'session.board.scope': '仅显示工作区 {name} 的任务',
+  'session.board.error': '加载工作区失败',
+  'session.board.retry': '重试',
 } as const
 
 /** The dictionary shape en.ts must match key-for-key. */

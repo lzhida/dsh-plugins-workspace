@@ -8,6 +8,7 @@ import type { BoardController } from './controller.ts'
 import { TaskBoard } from './board/TaskBoard.tsx'
 import { translate } from './i18n/runtime.ts'
 import { installWindowInset } from './window-inset.ts'
+import { makeSessionBoardView, SESSION_BOARD_VIEW_ID, SESSION_BOARD_VIEW_ORDER } from './session-board.tsx'
 
 /** Panel id shared by the sidebar row and the main-slot occupant. */
 export const OFFICIAL_PANEL_ID = 'dsh-kanban'
@@ -152,6 +153,19 @@ export function mountBoardPanel(ctx: MountContextFace, controller: BoardControll
     const icon = makePanelIcon(controller) as unknown as (props: never) => React.ReactNode
     disposers.push(slots.inject('sidebar.panellist', () => slots.register(
       { name: 'sidebar.panellist', id: OFFICIAL_PANEL_ID, order: PANEL_ROW_ORDER, label: () => translate('shared.entry.label') }, icon,
+    )))
+    // The same board as a conversation view tab, scoped to the session's
+    // workspace. The host injects the session id into the view props.
+    const sessionView = makeSessionBoardView(controller) as unknown as (props: never) => React.ReactNode
+    disposers.push(slots.inject('conversation.view', () => slots.register(
+      {
+        name: 'conversation.view',
+        id: SESSION_BOARD_VIEW_ID,
+        order: SESSION_BOARD_VIEW_ORDER,
+        label: () => translate('session.board.title'),
+        inject: (sessionId: string) => ({ sessionId }),
+      },
+      sessionView,
     )))
   } catch (error) {
     dispose()

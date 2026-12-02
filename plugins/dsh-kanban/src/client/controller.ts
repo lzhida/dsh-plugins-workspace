@@ -8,10 +8,11 @@ import type { SessionArchiveResult, WorktreeCleanupBody } from '../shared/api.ts
  *
  * @module dsh-kanban/client/controller
  */
-import type { AttachmentUpload, ChangeEvent, DiagnosticsResponse, QueueClearResponse, QueueSummary, DiffResponse, ImportCommitResponse, ImportPreviewResponse, MergeRepoResult, PromptCompletionsResponse, StorageStatus, TaskTemplate, TaskTemplateSpec, UpdateTaskBody, WorkspaceView } from '../shared/api.ts'
+import type { AttachmentUpload, ChangeEvent, DiagnosticsResponse, QueueClearResponse, QueueSummary, DiffResponse, ImportCommitResponse, ImportPreviewResponse, MergeRepoResult, PromptCompletionsResponse, SessionWorkspaceResponse, StorageStatus, TaskTemplate, TaskTemplateSpec, UpdateTaskBody, WorkspaceView } from '../shared/api.ts'
 import type { ChecklistItem, TaskLedger, TaskRecord, Urgency } from '../shared/protocol.ts'
 import { emptyLedger } from '../shared/protocol.ts'
 import type { TaskboardClient } from './api.ts'
+import { TaskboardApiError } from './api.ts'
 import type { SessionJumpResult } from './session-jump.ts'
 import { isUnauthorizedFailure, UNAUTHORIZED_PREFIX } from './http-key.ts'
 import { translate } from './i18n/runtime.ts'
@@ -472,6 +473,29 @@ export class BoardController {
     const sessions = (await this.client.projectSessions(workspaceId)).sessions
     const titles = this.sessionTitles?.() ?? {}
     return sessions.map(session => ({ ...session, title: titles[session.id]?.displayTitle ?? titles[session.id]?.title }))
+  }
+
+  /**
+   * Resolve the workspace a session belongs to (session view board).
+   *
+   * The host answers 404 / `not_found` when the session is not bound to any
+   * workspace (a plain chat session, or an archived one); that case reads as
+   * `undefined` instead of an error, so the view can show its empty state.
+   * A credential failure goes through the shared `reportError` path, so the
+   * board shows the usual "credentials expired" banner instead of the raw
+   * error text. Every other failure (transport, server error) propagates.
+   */
+  async fetchSessionWorkspace(sessionId: string, signal?: AbortSignal): Promise<SessionWorkspaceResponse | undefined> {
+    try {
+      return await this.client.sessionWorkspace(sessionId, signal)
+    } catch (error) {
+      if (isUnauthorizedFailure(error)) {
+        this.reportError(error)
+        return undefined
+      }
+      if (error instanceof TaskboardApiError && error.code === 'not_found') return undefined
+      throw error
+    }
   }
 
   async fetchModelCatalog(): Promise<Array<{

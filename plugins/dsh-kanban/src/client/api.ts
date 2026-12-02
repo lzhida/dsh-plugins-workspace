@@ -26,6 +26,7 @@ import type {
   ProjectSessionView,
   RejectTaskBody,
   RunTaskBody,
+  SessionWorkspaceResponse,
   SettingsResponse,
   StorageMigrationResult,
   StorageStatus,
@@ -43,16 +44,41 @@ import type { CommentRecord, TaskSummary } from '../shared/protocol.ts'
 import { UNAUTHORIZED_PREFIX, withKeyHeaders } from './http-key.ts'
 import { openSseStream } from './sse-stream.ts'
 
+/**
+ * An API failure that carries the server error code (e.g. 'not_found').
+ *
+ * The message keeps the canonical `taskboard: <code>: <message>` shape so
+ * existing string checks keep working, but callers that need to branch on
+ * the code (e.g. "this session has no workspace") read `code` instead of
+ * matching a substring of the human text.
+ */
+export class TaskboardApiError extends Error {
+  /** The server error code (envelope `error.code`). */
+  readonly code: string
+
+  constructor(code: string, message: string) {
+    super(`taskboard: ${code}: ${message}`)
+    this.name = 'TaskboardApiError'
+    this.code = code
+  }
+}
+
 /** Unwrap the envelope while keeping transport and payload failures distinct. */
 async function unwrap<T>(pending: Response | Promise<Response>, path: string, signal?: AbortSignal): Promise<T> {
   const hasTimeoutName = (value: unknown): boolean =>
     typeof value === 'object' && value !== null && 'name' in value && value.name === 'TimeoutError'
   const timedOut = (error: unknown): boolean =>
     hasTimeoutName(error) || (signal?.aborted === true && hasTimeoutName(signal.reason))
+  const aborted = (error: unknown): boolean =>
+    typeof error === 'object' && error !== null && 'name' in error && error.name === 'AbortError'
   let res: Response
   try {
     res = await pending
   } catch (error) {
+    // An external abort is a cancellation, not a broken request: rethrow the
+    // AbortError untouched so callers can tell "canceled" from "failed"
+    // instead of seeing a generic network error.
+    if (aborted(error)) throw error
     throw new Error(`taskboard: ${path}: ${timedOut(error) ? 'request timed out' : 'network request failed'}`, { cause: error })
   }
   let raw: string
@@ -91,7 +117,7 @@ async function unwrap<T>(pending: Response | Promise<Response>, path: string, si
     if (!('error' in failure) || typeof failure.error?.code !== 'string' || typeof failure.error.message !== 'string') {
       throw new Error(`taskboard: ${path}: invalid API error response (HTTP ${res.status})`)
     }
-    throw new Error(`taskboard: ${failure.error.code}: ${failure.error.message}`)
+    throw new TaskboardApiError(failure.error.code, failure.error.message)
   }
   if (!('value' in body)) throw new Error(`taskboard: ${path}: invalid API response (HTTP ${res.status})`)
   if (!res.ok) throw new Error(`taskboard: ${path}: HTTP ${res.status} with success body`)
@@ -101,9 +127,10 @@ async function unwrap<T>(pending: Response | Promise<Response>, path: string, si
 /** Request timeout (S15: a hung fetch must never pin refreshInFlight forever). */
 const TIMEOUT_MS = 10_000
 
-async function get<T>(path: string): Promise<T> {
-  const signal = AbortSignal.timeout(TIMEOUT_MS)
-  return unwrap<T>(fetch(path, { headers: withKeyHeaders(), signal }), path, signal)
+async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
+  const timeout = AbortSignal.timeout(TIMEOUT_MS)
+  const combined = signal === undefined ? timeout : AbortSignal.any([timeout, signal])
+  return unwrap<T>(fetch(path, { headers: withKeyHeaders(), signal: combined }), path, combined)
 }
 
 async function post<T>(path: string, body: unknown): Promise<T> {
@@ -185,6 +212,8 @@ export interface TaskboardClient {
   promptCompletions(): Promise<PromptCompletionsResponse>
   /** Model catalog and agent preset roster (0.5.5). */
   modelCatalog(): Promise<ModelCatalogResponse>
+  /** Resolve the workspace a session belongs to (session view board). */
+  sessionWorkspace(sessionId: string, signal?: AbortSignal): Promise<SessionWorkspaceResponse>
   /** Subscribe to change frames; the disposer stops the stream. */
   stream(onChange: (event: ChangeEvent) => void, onGap: () => void, onUnauthorized?: () => void): () => void
 }
@@ -243,6 +272,7 @@ export function createClient(): TaskboardClient {
     },
     promptCompletions: () => get<PromptCompletionsResponse>('/dsh-kanban/prompt-completions'),
     modelCatalog: () => get<ModelCatalogResponse>('/dsh-kanban/model-catalog'),
+    sessionWorkspace: (sessionId, signal) => get<SessionWorkspaceResponse>(`/dsh-kanban/session-workspace?sessionId=${encodeURIComponent(sessionId)}`, signal),
     // The stream is a fetch-backed reader (not EventSource): the key rides a
     // request header, so the URL stays free of credentials. See sse-stream.ts.
     stream(onChange, onGap, onUnauthorized) {

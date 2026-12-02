@@ -44,8 +44,11 @@ export const resolveTaskSessionId = taskSessionId
  * @param draggable - enable dragging.
  * @param now - current epoch ms (stale-claim highlight).
  * @param onAlert - show an alert message (replaces native alert).
+ * @param onSelect - override the selection sink. The session view passes its
+ *   own local selection so opening a card there never drives the sidebar
+ *   panel's shared selection (and vice versa).
  */
-export function TaskCard({ task, controller, draggable = false, now, onAlert }: { task: TaskRecord; controller: BoardController; draggable?: boolean; now?: number; onAlert?: (msg: string) => void }) {
+export function TaskCard({ task, controller, draggable = false, now, onAlert, onSelect }: { task: TaskRecord; controller: BoardController; draggable?: boolean; now?: number; onAlert?: (msg: string) => void; onSelect?: (taskId: string) => void }) {
   const t = useT()
   const ledger = controller.getSnapshot().ledger
   const waiting = dependenciesEnabled(ledger.settings) ? dependencyState(ledger.tasks, task).filter(d => !d.satisfied) : []
@@ -79,13 +82,29 @@ export function TaskCard({ task, controller, draggable = false, now, onAlert }: 
     })
   }
 
+  /** Selection sink: the view's own sink when provided, else the shared controller. */
+  const select = (taskId: string): void => {
+    if (onSelect !== undefined) {
+      onSelect(taskId)
+      return
+    }
+    controller.select(taskId)
+  }
+
   /** Single-click handler: debounce when a target session exists so double-click won't open details if closed. */
   const handleClick = (e: MouseEvent): void => {
     if (e.target !== e.currentTarget && (e.target as HTMLElement).closest('button, input, textarea')) return
 
+    // An isolated view owns its selection: select right away (its own
+    // double-click semantics are the view's business, not the shared one).
+    if (onSelect !== undefined) {
+      select(task.id)
+      return
+    }
+
     // If no target session, or this task's detail is ALREADY open, select immediately
     if (targetSessionId === undefined || controller.getSnapshot().selectedId === task.id) {
-      controller.select(task.id)
+      select(task.id)
       return
     }
 
@@ -95,7 +114,7 @@ export function TaskCard({ task, controller, draggable = false, now, onAlert }: 
     }
     clickTimerRef.current = setTimeout(() => {
       clickTimerRef.current = null
-      controller.select(task.id)
+      select(task.id)
     }, 250)
   }
 
@@ -156,7 +175,7 @@ export function TaskCard({ task, controller, draggable = false, now, onAlert }: 
         if (e.target !== e.currentTarget) return
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault()
-          controller.select(task.id)
+          select(task.id)
         }
       }}
     >

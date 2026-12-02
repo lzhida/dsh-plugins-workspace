@@ -731,4 +731,10 @@ export const ru: TaskboardDict = {
   'detail.deliv.execution': 'Выполнение {id}',
   'detail.deliv.history': 'Отчёты о предыдущих выполнениях',
   'detail.deliv.copyFailed': 'Не удалось скопировать. Выделите путь к файлу и скопируйте вручную.',
+  'session.board.title': 'Доска задач',
+  'session.board.loading': 'Определяется рабочая область текущего сеанса…',
+  'session.board.unbound': 'Сеанс не привязан к рабочей области, показать задачи доски невозможно.',
+  'session.board.scope': 'Показаны только задачи рабочей области {name}',
+  'session.board.error': 'Не удалось загрузить рабочую область',
+  'session.board.retry': 'Повторить',
 }

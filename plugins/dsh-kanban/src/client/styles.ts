@@ -57,7 +57,10 @@ button[class*="panelRow"]:has(.dsh-atb-pglyph) { position: relative; }
   padding-top: max(12px, calc(env(titlebar-area-y, 0px) + env(titlebar-area-height, 36px) + 8px - var(--dsh-atb-viewport-top, 0px)));
 }
 .dsh-atb-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-body[data-dsh-sidebar-collapsed] .dsh-atb-panel-root .dsh-atb-toolbar { padding-right: 62px; }
+body[data-dsh-sidebar-collapsed] .dsh-atb-panel-root:not([data-dsh-atb-session-board]) .dsh-atb-toolbar { padding-right: 62px; }
+/* Session board: the scope line names the workspace the tab is scoped to. */
+.dsh-atb-session-toolbar { padding: 6px 0 2px; }
+.dsh-atb-scope { font-size: 12px; color: var(--dsw-text-secondary, gray); }
 .dsh-atb-title { font-size: 15px; font-weight: 600; margin: 0; }
 .dsh-atb-count { font-size: 12px; color: var(--dsw-text-secondary, gray); }
 .dsh-atb-ver {
@@ -317,6 +320,8 @@ body[data-ds-dark-theme] .dsh-atb-modal-body select option {
 .dsh-atb-quick-note { flex: 1; min-width: 0; font-size: 11.5px; padding: 3px 8px; }
 
 .dsh-atb-error { font-size: 12px; color: #e5484d; padding: 4px 8px; border-radius: 6px; background: rgba(229,72,77,.1); }
+/* Failure reason, shown verbatim under the message (timeouts vs host errors). */
+.dsh-atb-error-detail { display: block; margin: 2px 0 4px; font-size: 11px; opacity: .85; word-break: break-word; }
 .dsh-atb-empty { font-size: 12px; color: var(--dsw-text-secondary, gray); padding: 10px 4px; }
 .dsh-atb-done-foldbar {
   display: flex; flex-direction: column; align-items: center; justify-content: center;
