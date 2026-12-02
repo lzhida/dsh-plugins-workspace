@@ -17,6 +17,7 @@
   },
   "files": [
     "src",
+    "docs",
     "cordis.patch.yml",
     "README.md"
   ],
@@ -29,6 +30,10 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "^4.1.0"
+    "@deepseek-ai/cordis": "^4.1.0",
+    "@deepseek-ai/dsh-atomic-write": "^0.2.2-rc.5",
+    "@deepseek-ai/dsh-home-paths": "^0.2.2-rc.5",
+    "@deepseek-ai/dsh-tools": "^0.2.2-rc.5",
+    "@deepseek-ai/dsh-workspace": "^0.2.2-rc.5"
   }
 }

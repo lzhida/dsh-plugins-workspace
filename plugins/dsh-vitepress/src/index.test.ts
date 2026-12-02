@@ -3,10 +3,6 @@
  *
  * 工具数口径由 src/index.ts 的 TOOL_COUNT 常量统一（三处登记之一）：
  * 卡1 = 0，卡2 = 3，卡3 = 4，卡4 = 6，补A = 7，扩3 = 9（终态）。
- *
- * 注意：卡1 的 devDependencies 只含 @deepseek-ai/cordis（清单 [1] 口径），
- * 故这里用结构化最小类型描述「被注册的工具」，不 import dsh-tools 类型——
- * 卡2 起工具面真正落地时再引入 @deepseek-ai/dsh-tools 的 ToolDefinition。
  */
 import { readFileSync } from 'node:fs';
 
@@ -14,8 +10,9 @@ import type { Context } from '@deepseek-ai/cordis';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { apply, inject, name, TOOL_COUNT } from './index.ts';
+import { PROJECT_TOOL_NAMES } from './tools/project-tools.ts';
 
-/** 被注册工具的最小结构面（卡1 只需要 name）。 */
+/** 被注册工具的最小结构面（本卡只断言 name）。 */
 interface RegisteredTool {
   name: string;
 }
@@ -41,6 +38,7 @@ function stubCtx(): StubCtx {
         return () => {};
       },
     },
+    get: () => undefined,
   } as unknown as Context;
   return { ctx, tools, disposers };
 }
@@ -76,41 +74,39 @@ describe('dsh-vitepress', () => {
     ).toBe(true);
   });
 
-  it('注册的工具数与 TOOL_COUNT 一致（卡1 为 0）', () => {
+  it('注册的工具数与 TOOL_COUNT 一致（卡2 为 3）', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     const { ctx, tools } = stubCtx();
 
     apply(ctx);
 
-    expect(TOOL_COUNT).toBe(0);
+    expect(TOOL_COUNT).toBe(3);
     expect(tools).toHaveLength(TOOL_COUNT);
   });
 
-  it('注册的工具名唯一且带 vitepress_ 前缀', () => {
+  it('注册的工具名唯一、带 vitepress_ 前缀且与常量表一致', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     const { ctx, tools } = stubCtx();
 
     apply(ctx);
 
-    // 卡1 工具数为 0：显式表达「当前没有工具」，避免空数组遍历变成空断言。
-    if (TOOL_COUNT === 0) {
-      expect(tools).toEqual([]);
-      return;
-    }
     const names = tools.map((tool) => tool.name);
     expect(new Set(names).size).toBe(names.length);
     for (const toolName of names) {
       expect(toolName.startsWith('vitepress_')).toBe(true);
     }
+    expect(names).toEqual([...PROJECT_TOOL_NAMES]);
   });
 
-  it('装载后清理函数可安全调用（卡1 无资源）', () => {
+  it('装载后清理函数可安全调用且可重复调用', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     const { ctx, disposers } = stubCtx();
 
     apply(ctx);
 
+    expect(disposers.length).toBeGreaterThan(0);
     for (const disposer of disposers) {
+      expect(() => disposer()).not.toThrow();
       expect(() => disposer()).not.toThrow();
     }
   });
@@ -132,7 +128,6 @@ describe('dsh-vitepress', () => {
       'utf8',
     );
 
-    // 卡1 无 web 面：行级 inject 会把插件在无 webServer 的 profile 下钉死。
     expect(patch).not.toMatch(/^\s+inject:/m);
   });
 
@@ -143,6 +138,24 @@ describe('dsh-vitepress', () => {
     expect(pkg.type).toBe('module');
     expect(pkg.main).toBe('src/index.ts');
     expect(pkg.private).toBe(true);
+    // 工具数登记面（docs/bundle-architecture.md）必须随包发布。
+    expect(pkg.files).toContain('docs');
+  });
+
+  it('工具数在 README 与 bundle 架构文档里登记为 3', () => {
+    const readme = readFileSync(
+      new URL('../README.md', import.meta.url),
+      'utf8',
+    );
+    const architecture = readFileSync(
+      new URL('../docs/bundle-architecture.md', import.meta.url),
+      'utf8',
+    );
+
+    expect(readme).toContain('**工具数 = 3**');
+    expect(readme).toContain('| 卡 2 store + 项目工具');
+    expect(architecture).toContain('## 工具数登记（当前 = 3）');
+    expect(architecture).toContain('**卡 2 = 3**');
   });
 
   it('依赖策略：框架包只进 devDependencies 且不进运行时依赖', () => {
@@ -152,8 +165,15 @@ describe('dsh-vitepress', () => {
       string
     >;
 
-    // 卡1 清单要求 devDeps 仅 cordis；运行时依赖必须为空（框架由宿主提供）。
-    expect(Object.keys(devDependencies)).toEqual(['@deepseek-ai/cordis']);
+    // 框架包（cordis / dsh-tools / dsh-atomic-write / dsh-home-paths /
+    // dsh-workspace）由宿主提供，只作类型与开发期依赖。
+    expect(Object.keys(devDependencies).sort()).toEqual([
+      '@deepseek-ai/cordis',
+      '@deepseek-ai/dsh-atomic-write',
+      '@deepseek-ai/dsh-home-paths',
+      '@deepseek-ai/dsh-tools',
+      '@deepseek-ai/dsh-workspace',
+    ]);
     expect(pkg.dependencies).toBeUndefined();
     expect(pkg.peerDependencies).toBeUndefined();
   });
