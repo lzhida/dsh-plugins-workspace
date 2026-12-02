@@ -11,6 +11,7 @@
  * @module dsh-kanban/client
  */
 import { createClient } from './api.ts'
+import { setBoardController } from './board-controller.ts'
 import { BoardController } from './controller.ts'
 import { disposeI18n, initI18n } from './i18n/runtime.ts'
 import { injectStyles } from './styles.ts'
@@ -75,6 +76,9 @@ export function apply(ctx: ClientContextFace): void {
     initI18n(ctx.get?.('locale'), () => ctx.get?.('locale'))
     const client = createClient()
     const controller = new BoardController(client)
+    // The plugin detail page renders the board settings with this same
+    // controller (one ledger state, one SSE stream).
+    setBoardController(controller)
 
     // Model catalog for the composer (0.5.5): multi-tier discovery
     // 1. DSH ui-model-selection service: ctx.get('modelDirectories')?.catalog?.load()
@@ -292,6 +296,8 @@ export function apply(ctx: ClientContextFace): void {
     ctx.effect?.(() => () => {
       for (const d of disposers.splice(0)) d()
       controller.dispose()
+      // A disposed controller must not stay reachable from the detail page.
+      setBoardController(undefined)
       disposeI18n()
     }, 'dsh-kanban: client mount')
   } catch (error) {

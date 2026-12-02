@@ -94,9 +94,7 @@ export interface ControllerState {
   tplManagerOpen: boolean
   /** Import modal visible (0.4.0). */
   importOpen: boolean
-  /** Board-settings modal visible (0.5.0). */
-  settingsOpen: boolean
-  /** Current durable-data directory, loaded when settings opens. */
+  /** Current durable-data directory, loaded when the settings surface mounts. */
   storage?: StorageStatus
   /** Settled migration outcome (0.7.0): success path plus non-fatal warnings. */
   storageNotice?: { path: string; warnings: string[] }
@@ -128,7 +126,6 @@ function initialState(): ControllerState {
     templates: [],
     tplManagerOpen: false,
     importOpen: false,
-    settingsOpen: false,
   }
 }
 
@@ -807,16 +804,16 @@ export class BoardController {
     }
   }
 
-  /** Open the board-settings modal (0.5.0). */
-  openSettings(): void {
-    this.setState({ settingsOpen: true })
+  /**
+   * Load the durable-data directory status (0.5.0). The settings surface
+   * reads it before it can offer the storage actions; the plugin detail page
+   * calls this when it mounts.
+   */
+  loadStorage(): void {
     void this.client.storage()
       .then(storage => this.setState({ storage, error: undefined }))
       .catch(error => { this.reportError(error) })
   }
-
-  /** Close the board-settings modal. */
-  closeSettings(): void { this.setState({ settingsOpen: false, storageNotice: undefined }) }
 
   /**
    * Replace board settings (0.5.0). The host broadcasts a settings-updated

@@ -26,9 +26,6 @@ export const zh = {
   'ext.requestInterval': '最小请求间隔（毫秒，0 关闭，最大 10000）',
   'ext.removeMapping': '删除第 {n} 个项目映射',
   'ext.lastAttempt': '最近尝试同步',
-  'set.nav.label': '设置分类',
-  'set.nav.general': '通用设置',
-  'set.nav.external': '外部同步',
   'ext.usernamePassword': '用户名和密码',
   'ext.username': '禅道登录用户名',
   'ext.reuseLogin': '同步此登录账号的任务',
@@ -165,8 +162,6 @@ export const zh = {
   'board.sort.byTitle': '按标题',
   'board.action.backToBoard': '返回看板',
   'board.action.otherTasks': '其它任务',
-  'board.action.settingsTitle': '看板设置：新建任务的默认配置等',
-  'board.action.settings': '🛠 设置',
   'board.action.diagTitle': '健康诊断：遗留 worktree、台账基本项',
   'board.action.diag': '⚙ 诊断',
   'board.action.importTitle': '从 JSON 备份文件导入台账（预览后合并或整册替换）',
@@ -508,13 +503,10 @@ export const zh = {
   'imp.action.run': '执行导入',
   'imp.action.confirmReplace': '确认整册替换',
 
-  // ── board settings modal (SettingsModal) ──────────────────────────
-  'set.aria': '看板设置',
+  // ── board settings (SettingsSections: detail page form) ──────────────────────────
   'set.language.label': '界面语言',
   'set.language.follow': '跟随 DSH（默认）',
   'set.language.hint': '仅影响当前浏览器中的看板，选择后立即生效并自动保存。',
-  'set.title': '看板设置',
-  'set.subtitle': '新建任务、调度、会话同步与本地数据存储',
   'set.agent.heading': '默认模型与 Agent preset',
   'set.agent.hint': '仅用于新建任务：任务或模板的显式选择优先；修改设置不会改写已有任务。推理强度随所选模型保存，切换模型时重置。',
   'set.agent.model': '默认模型',
@@ -553,6 +545,7 @@ export const zh = {
   'set.foot.dirty': '有未保存的修改',
   'set.foot.clean': '与看板当前设置一致',
   'set.action.save': '保存设置',
+  'set.save.failed': '保存失败，请重试。',
   'set.storage.heading': '数据存储位置',
   'set.storage.hint': '任务台账、模板和图片附件统一存放在此目录。修改路径会先完整复制并校验，再切换到新位置。',
   'set.storage.loading': '正在读取当前路径…',
@@ -736,6 +729,10 @@ export const zh = {
   'session.board.scope': '仅显示工作区 {name} 的任务',
   'session.board.error': '加载工作区失败',
   'session.board.retry': '重试',
+  'plugin.settings.title': '看板设置',
+  'plugin.settings.hint': '这里的设置会作为新建任务的默认值，并控制看板的数据目录与外部会话同步。',
+  'plugin.settings.summary': '新建任务的默认值、数据目录与外部会话同步',
+  'plugin.settings.unavailable': '看板尚未就绪，请稍后重试。',
 } as const
 
 /** The dictionary shape en.ts must match key-for-key. */

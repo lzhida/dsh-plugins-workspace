@@ -1,18 +1,22 @@
 /**
- * Board-settings modal (0.5.0): the user-owned defaults applied when a NEW
+ * Board-settings sections (0.5.0): the user-owned defaults applied when a NEW
  * task is created without an explicit choice, plus the host data-directory
  * migration surface. Saving goes through host routes and
  * the SSE change stream refreshes every open view. The interface language
  * preference applies immediately and is saved in the current browser.
  *
- * @module dsh-kanban/client/board/SettingsModal
+ * The sections are chrome-free and render on the plugin's detail page
+ * (`plugins.row.config`); the form brings its own save control and keeps the
+ * draft in sync with the live ledger so a persistent page never sticks dirty.
+ *
+ * @module dsh-kanban/client/board/SettingsSections
  */
-import { useEffect, useState } from 'react'
-import { ExternalSyncPanel } from './ExternalSyncPanel.tsx'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import type { BoardController } from '../controller.ts'
 import type { CatalogModelItem, CatalogPresetItem } from '../../shared/api.ts'
-import { BRANCH_NAME_MODES, DEFAULT_BRANCH_NAME_PREFIX, DEFAULT_COMPLETED_DISPLAY_LIMIT, DEFAULT_DISPATCH_INTERVAL_MS, DEFAULT_MAX_CONCURRENT, DEFAULT_QUEUE_MAX_AGE_MINUTES, DEFAULT_SCHEDULE_MISSED_AFTER_MINUTES, MIN_COMPLETED_DISPLAY_LIMIT, MAX_COMPLETED_DISPLAY_LIMIT, allowClaimFromLinkedRootsOf, branchNameModeOf, branchNamePrefixOf, buildBranchName, completedDisplayLimitOf, defaultPermissionOf, defaultSyncExternalSessionsOf, dispatchIntervalMsOf, maxConcurrentOf, queueMaxAgeMinutesOf, scheduleMissedAfterMinutesOf, type BranchNameMode, type PermissionMode } from '../../shared/protocol.ts'
+import { BRANCH_NAME_MODES, DEFAULT_BRANCH_NAME_PREFIX, DEFAULT_COMPLETED_DISPLAY_LIMIT, DEFAULT_DISPATCH_INTERVAL_MS, DEFAULT_MAX_CONCURRENT, DEFAULT_QUEUE_MAX_AGE_MINUTES, DEFAULT_SCHEDULE_MISSED_AFTER_MINUTES, MIN_COMPLETED_DISPLAY_LIMIT, MAX_COMPLETED_DISPLAY_LIMIT, allowClaimFromLinkedRootsOf, branchNameModeOf, branchNamePrefixOf, buildBranchName, completedDisplayLimitOf, defaultPermissionOf, defaultSyncExternalSessionsOf, dispatchIntervalMsOf, maxConcurrentOf, queueMaxAgeMinutesOf, sanitizeBranchSegment, scheduleMissedAfterMinutesOf, type BranchNameMode, type PermissionMode } from '../../shared/protocol.ts'
 import { dependenciesEnabled } from '../../shared/dependencies.ts'
+import { isUnauthorizedText } from '../http-key.ts'
 import { localeStore, setLocalePreference, useT, type LocalePreference, type Translate } from '../i18n/runtime.ts'
 
 /** The branch naming presets (issue #98); translated per render. */
@@ -29,15 +33,21 @@ const PREVIEW_TITLE = '修复登录'
 const PREVIEW_ID = 't-1a2b'
 
 /**
- * The 看板设置 modal: reads the live ledger settings, stages a local draft,
- * and writes back through the controller on save.
+ * The board-settings sections: reads the live ledger settings, stages a local
+ * draft, and writes back through the controller on save. The draft follows the
+ * ledger (saved here or changed through any other open view), so the form only
+ * reads "dirty" while the user has unsaved edits.
  * @param controller - the board controller.
  */
-export function SettingsModal({ controller }: { controller: BoardController }) {
+export function SettingsSections({ controller }: { controller: BoardController }) {
   const t = useT()
   const localePreference = localeStore.getSnapshot().preference
-  const [section, setSection] = useState<'general' | 'external'>('general')
-  const state = controller.getSnapshot()
+  // Subscribe so a save (or an SSE change frame from another view) refreshes
+  // the baseline values: otherwise the draft keeps comparing against the
+  // snapshot captured on first render and the form stays "dirty" forever.
+  const subscribe = useCallback((notify: () => void) => controller.subscribe(notify), [controller])
+  const getSnapshot = useCallback(() => controller.getSnapshot(), [controller])
+  const state = useSyncExternalStore(subscribe, getSnapshot)
   const currentSync = defaultSyncExternalSessionsOf(state.ledger.settings)
   const currentPerm = defaultPermissionOf(state.ledger.settings)
   const currentMulti = allowClaimFromLinkedRootsOf(state.ledger.settings)
@@ -81,6 +91,7 @@ export function SettingsModal({ controller }: { controller: BoardController }) {
   const [storagePath, setStoragePath] = useState(state.storage?.currentDirectory ?? '')
   const [storageTouched, setStorageTouched] = useState(false)
   const [storageBusy, setStorageBusy] = useState(false)
+  const [saveFailed, setSaveFailed] = useState(false)
   const maxConcurrent = Number(draftMaxConcurrent)
   const missedAfterMinutes = Number(draftMissedAfterMinutes)
   const queueMaxAgeMinutes = Number(draftQueueMaxAgeMinutes)
@@ -91,12 +102,18 @@ export function SettingsModal({ controller }: { controller: BoardController }) {
     && Number.isSafeInteger(queueMaxAgeMinutes) && queueMaxAgeMinutes >= 0 && queueMaxAgeMinutes <= 10080
     && Number.isSafeInteger(dispatchIntervalMs) && dispatchIntervalMs >= 0 && dispatchIntervalMs <= 60000
   const completedLimitValid = Number.isSafeInteger(completedLimit) && completedLimit >= MIN_COMPLETED_DISPLAY_LIMIT && completedLimit <= MAX_COMPLETED_DISPLAY_LIMIT
+  // The host sanitizes the prefix before persisting it (empty → the default
+  // prefix, whitespace/illegal characters stripped). Compare the draft against
+  // the same normalization, otherwise "my task" stays dirty against the stored
+  // "my-task" forever on the always-mounted detail page.
+  const sanitizedDraftBranchPrefix = sanitizeBranchSegment(draftBranchPrefix)
+  const normalizedDraftBranchPrefix = sanitizedDraftBranchPrefix.length === 0 ? DEFAULT_BRANCH_NAME_PREFIX : sanitizedDraftBranchPrefix
   const dirty = draftModel !== currentModelKey || draftEffort !== currentEffort || draftPreset !== currentPreset
     || draftDependenciesEnabled !== currentDependenciesEnabled
     || gateKeys.some(key => draftGates[key] !== currentGates[key])
     || draftDefaultWorkspace !== currentDefaultWorkspace
     || draftSync !== currentSync || draftPerm !== currentPerm || draftMulti !== currentMulti
-    || draftBranchMode !== currentBranchMode || draftBranchPrefix !== currentBranchPrefix
+    || draftBranchMode !== currentBranchMode || normalizedDraftBranchPrefix !== currentBranchPrefix
     || draftMaxConcurrent !== String(currentMaxConcurrent) || draftMissedAfterMinutes !== String(currentMissedAfterMinutes)
     || draftQueueMaxAgeMinutes !== String(currentQueueMaxAgeMinutes) || draftDispatchIntervalMs !== String(currentDispatchIntervalMs)
     || draftCompletedLimit !== String(currentCompletedLimit)
@@ -117,9 +134,12 @@ export function SettingsModal({ controller }: { controller: BoardController }) {
   }, [controller])
 
   const save = (): void => {
+    setSaveFailed(false)
     void controller.updateSettings({
+      // A failed write surfaces through `saveFailed` below; the controller also
+      // parks the message in `state.error` for the shared banner.
       branchNameMode: draftBranchMode,
-      branchNamePrefix: draftBranchPrefix.trim().length === 0 ? DEFAULT_BRANCH_NAME_PREFIX : draftBranchPrefix,
+      branchNamePrefix: normalizedDraftBranchPrefix,
       syncExternalSessions: draftSync,
       defaultPermission: draftPerm,
       allowClaimFromLinkedRoots: draftMulti,
@@ -133,39 +153,12 @@ export function SettingsModal({ controller }: { controller: BoardController }) {
       queueMaxAgeMinutes,
       dispatchIntervalMs,
       completedDisplayLimit: completedLimit,
-    }).then(ok => {
-      if (ok) controller.closeSettings()
-    })
+    }).then(ok => { setSaveFailed(!ok) })
   }
 
   return (
-    <div className="dsh-atb-modal-backdrop" onClick={e => { if (e.target === e.currentTarget) controller.closeSettings() }}>
-      <div className="dsh-atb-modal dsh-atb-set" role="dialog" aria-modal="true" aria-label={t('set.aria')}>
-        <div className="dsh-atb-modal-head">
-          <span className="dsh-atb-modal-headicon">🛠</span>
-          <div className="dsh-atb-modal-headtext">
-            <h3>{t('set.title')}</h3>
-            <p>{t('set.subtitle')}</p>
-          </div>
-          <button type="button" className="dsh-atb-modal-close" aria-label={t('shared.close')} onClick={() => controller.closeSettings()}>✕</button>
-        </div>
-
-        <div className="dsh-atb-settings-layout">
-          <nav className="dsh-atb-settings-nav" role="tablist" aria-label={t('set.nav.label')} aria-orientation="vertical"
-            onKeyDown={e => {
-              if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return
-              e.preventDefault()
-              const next = e.key === 'Home' ? 'general' : e.key === 'End' ? 'external' : section === 'general' ? 'external' : 'general'
-              setSection(next)
-              e.currentTarget.querySelector<HTMLButtonElement>(`#dsh-atb-settings-tab-${next}`)?.focus()
-            }}>
-            {(['general', 'external'] as const).map(value => <button key={value} id={`dsh-atb-settings-tab-${value}`} type="button" role="tab"
-              aria-selected={section === value} aria-controls={`dsh-atb-settings-panel-${value}`} tabIndex={section === value ? 0 : -1}
-              onClick={() => setSection(value)}>{t(`set.nav.${value}`)}{value === 'general' && dirty ? ' •' : ''}</button>)}
-          </nav>
-          <div className="dsh-atb-settings-content">
-        <div className="dsh-atb-modal-body" id="dsh-atb-settings-panel-general" role="tabpanel" aria-labelledby="dsh-atb-settings-tab-general" hidden={section !== 'general'}>
-          <section className="dsh-atb-diag-sec">
+    <div className="dsh-atb-settings-sections">
+        <section className="dsh-atb-diag-sec">
             <h4>{t('dependency.settings')}</h4>
             <label><input type="checkbox" checked={draftDependenciesEnabled} onChange={e => setDraftDependenciesEnabled(e.target.checked)} /> {t('dependency.enable')}</label>
             <p className="dsh-atb-isolation-note">{t('dependency.enableHint')}</p>
@@ -478,20 +471,21 @@ export function SettingsModal({ controller }: { controller: BoardController }) {
               </button>
             </div>
           </section>
+      {state.authExpired === true || (state.error !== undefined && isUnauthorizedText(state.error)) ? (
+        <div className="dsh-atb-error" role="alert">
+          {t('auth.expired')}{' '}
+          <button type="button" className="dsh-atb-btn" onClick={() => { window.location.reload() }}>{t('auth.reload')}</button>
         </div>
-        <div className="dsh-atb-modal-body" id="dsh-atb-settings-panel-external" role="tabpanel" aria-labelledby="dsh-atb-settings-tab-external" hidden={section !== 'external'}>
-          <ExternalSyncPanel />
-        </div>
-
-        {section === 'general' && <div className="dsh-atb-modal-foot">
-          <span className="dsh-atb-modal-hint">{dirty ? t('set.foot.dirty') : t('set.foot.clean')}</span>
-          <span className="dsh-atb-modal-footbtns">
-            <button type="button" className="dsh-atb-btn" onClick={() => controller.closeSettings()}>{t('shared.cancel')}</button>
-            <button type="button" className="dsh-atb-btn" data-primary="true" disabled={!dirty || !scheduleValid || !completedLimitValid} onClick={save}>{t('set.action.save')}</button>
-          </span>
-        </div>}
-          </div>
-        </div>
+      ) : state.error !== undefined ? (
+        <div className="dsh-atb-error" role="alert">{state.error}</div>
+      ) : saveFailed ? (
+        <div className="dsh-atb-error" role="alert">{t('set.save.failed')}</div>
+      ) : null}
+      <div className="dsh-atb-modal-foot">
+        <span className="dsh-atb-modal-hint">{dirty ? t('set.foot.dirty') : t('set.foot.clean')}</span>
+        <span className="dsh-atb-modal-footbtns">
+          <button type="button" className="dsh-atb-btn" data-primary="true" disabled={!dirty || !scheduleValid || !completedLimitValid} onClick={save}>{t('set.action.save')}</button>
+        </span>
       </div>
     </div>
   )

@@ -9,9 +9,24 @@ import { TaskBoard } from './board/TaskBoard.tsx'
 import { translate } from './i18n/runtime.ts'
 import { installWindowInset } from './window-inset.ts'
 import { makeSessionBoardView, SESSION_BOARD_VIEW_ID, SESSION_BOARD_VIEW_ORDER } from './session-board.tsx'
+import { PluginSettingsView } from './plugin-settings.tsx'
 
 /** Panel id shared by the sidebar row and the main-slot occupant. */
 export const OFFICIAL_PANEL_ID = 'dsh-kanban'
+
+/**
+ * The keyed slot ids the host composes for a bundle row: `<bundle npm name>#<row id>`.
+ * The board row id is the same in both installation shapes, but the bundle
+ * name differs:
+ * - bundle install — the bundle package ships the row
+ * - standalone install — the board package ships its own row
+ * The host renders the row detail page only when a row-config entry with the
+ * matching key exists, so both keys are registered.
+ */
+export const PLUGIN_ROW_CONFIG_KEYS = [
+  '@zhidal/dsh-kanban-bundle#dsh-kanban',
+  '@zhidal/dsh-kanban#dsh-kanban',
+] as const
 
 /** Narrow face of the ctx.slots service used here. */
 interface SlotsServiceFace {
@@ -167,6 +182,19 @@ export function mountBoardPanel(ctx: MountContextFace, controller: BoardControll
       },
       sessionView,
     )))
+    // The board settings live on the plugin detail page (the board modal is
+    // gone): the host renders this keyed slot inside the row's detail page.
+    // One registration per installation shape — the host looks the row up by
+    // `<bundle npm name>#<row id>`, and the bundle name differs between the
+    // bundle install and the standalone install. No `children` declaration:
+    // a child namespace name must be unique per slot, and one entry per
+    // installation shape would collide on the same child name.
+    const settingsView = PluginSettingsView as unknown as (props: never) => React.ReactNode
+    for (const key of PLUGIN_ROW_CONFIG_KEYS) {
+      disposers.push(slots.inject('plugins.row.config', () => slots.register(
+        { name: 'plugins.row.config', key }, settingsView,
+      )))
+    }
   } catch (error) {
     dispose()
     throw error
