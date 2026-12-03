@@ -4,7 +4,7 @@
 **工具数登记口径**。工具数是本系列的硬门禁：三处代码/文档登记必须与契约测试
 断言一致，改数字时同步全部位置。
 
-## 工具数登记（当前 = 4）
+## 工具数登记（当前 = 6）
 
 | 登记位置                                             | 载体                                     | 卡 3 状态 |
 | ---------------------------------------------------- | ---------------------------------------- | --------- |
@@ -14,7 +14,7 @@
 | 契约测试                                             | `src/index.test.ts` 的 `TOOL_COUNT` 断言 | ✅        |
 | 仓库级用户文档 `docs/plugins/dsh-vitepress/index.md` | 卡 5 收口时补入（避免与 e2e 卡重复建设） | ⏳ 卡 5   |
 
-演进路径：卡 1 = 0 → 卡 2 = 3 → **卡 3 = 4** → 卡 4 = 6 → 补A = 7 →
+演进路径：卡 1 = 0 → 卡 2 = 3 → 卡 3 = 4 → **卡 4 = 6** → 补A = 7 →
 扩3 = **9（终态）**。单一事实来源是 `src/index.ts` 的 `TOOL_COUNT` 常量。
 
 ## bundle 接线
@@ -31,11 +31,80 @@
 INACTIVE、`apply` 根本不执行。本插件没有必须依赖的 web 面，声明 `webServer`
 会让它在 headless / CLI profile 下完全不装载。`workspaceRegistry` 走
 `ctx.get('workspaceRegistry')` 软取——取不到时工具返回明确错误，插件其余能力
-（检测纯函数、store）仍可用。卡 4 真正注册侧栏面板数据路由时再评估是否追加。
+（检测纯函数、store）仍可用。**卡 4 定了面板数据通道后结论不变**：面板路由走**惰性注入**
+（`ctx.inject(['webServer'], …)`）——子 fiber 在 webServer 就绪时才触发并注册
+路由，缺席时保持 PENDING，工具面照常可用，因此仍然**不**追加
+`inject: [webServer]`。
 
 入口导出三符号：`name`（= 行 id）、`apply(ctx)`、以及检测/store 纯函数与
 `TOOL_COUNT`。副作用一律经 `ctx.effect(fn)`，其返回的清理函数逐个 dispose
 已注册工具。
+
+**插件级 inject ≠ 行级 inject**：插件入口的 `export const inject = ['tools',
+'systemPrompt']` 是插件自身的依赖声明（`systemPrompt` 用于注册引导 section）；
+cordis.patch.yml 的行级 inject 是 bundle 补丁行的依赖声明。两者互不替代——行级
+不写 `inject: [webServer]` 的理由如上，插件级写 `systemPrompt` 则不增加不可用
+风险（宿主 `tools` 服务自身就 `inject: ['systemPrompt']`）。
+
+## client 半区与面板数据通道（卡 4）
+
+本包是**双半区**插件：host 半区（`src/`，工具 + 路由）与 client 半区
+（`client/`，侧栏面板 React 组件）。
+
+| 半区   | 载体                                                     | 何时装载       |
+| ------ | -------------------------------------------------------- | -------------- |
+| host   | `src/index.ts`（`main`）                                 | 始终           |
+| client | `client/index.js`（esbuild 产物，`exports["./client"]`） | 仅 web profile |
+
+client 半区产物由 `scripts/build-client.ts` 构建（`prepare` 钩子），**不入库**
+（`.gitignore` 忽略 `client/index.js` + `.map`），与
+`plugins/dsh-open-design`、`plugins/dsh-anytype` 的做法一致。构建用 esbuild
+`--format=cjs` + banner/footer 包进 `globalThis.__ModuleLoader__.load({id,
+factory})` 闭包；react 家族全部 external；手写 CSS 经 `__PANEL_CSS__` 注入产物，
+运行时由 `client/src/theme.ts` 同步挂 `<style data-plugin-css>`。
+
+面板样式只用 `--dsw-alias-*` token（不写死颜色、不引 Tailwind——preflight 会
+全局 reset 宿主 DOM），不用 iframe（浏览链接走宿主浏览器）。
+
+面板数据通道（host 半区 `src/host/panel-routes.ts`）：
+
+| 路由                        | 方法 | 作用                                           |
+| --------------------------- | ---- | ---------------------------------------------- |
+| `/dsh-vitepress/workspaces` | GET  | 可选工作区列表（id / path / title）            |
+| `/dsh-vitepress/state`      | GET  | 所选工作区的面板状态                           |
+| `/dsh-vitepress/settings`   | POST | 写设置面（enabled / theme / i18n / knowledge） |
+| `/dsh-vitepress/serve`      | POST | 起停 / 查询该工作区已登记项目的进程            |
+
+用 `webServer.register`（同源 HTTP）而非 `remote.commands` 桥接：零新概念、
+同源免鉴权、可读可调试。代价是**路由没有会话上下文** ⇒ `workspaceId` 由
+客户端显式带在 query 上；宿主会话快照不带工作区 id，客户端也无从推断，故面板
+顶部提供**工作区选择器**（选择记 localStorage）。**跨工作区隔离由 host 侧按
+`workspaceId` 过滤强制保证**。
+
+面板只写 `enabled` / `defaultTheme` / `i18n.enabled` / `knowledge.*`，不碰
+`probed` / `askedCreate` / `projects`；`knowledge.*` 的唯一写入口是面板，
+扩 3 只读。
+
+## 命令面登记（卡 4）
+
+两条斜杠命令经 `@deepseek-ai/dsh-commands` 的 `ctx.commands.register` 注册：
+`vitepress-theme`（改主题风格）与 `vitepress-i18n`（切多语言）。
+
+宿主命令语义是「对接收方 agent 执行，**不把命令送进模型**」，返回值直接进 UI——
+模型看不到命令结果，因此「问用户」不能指望 agent 接手：插件直接调
+`ctx.userQuestions.ask()`（宿主 `@deepseek-ai/dsh-user-questions` 的同一服务，
+出厂 `ask_user_question` 工具只是它的 model-facing 包装）弹确认卡，拿到选择后
+在命令内完成确定性改造：`vitepress-theme` 写 `.vitepress/theme/index.ts` 入口
+（VitePress v1 的 `UserConfig` **没有** `theme` 键，写进去会被静默忽略），
+`vitepress-i18n` 建次语言目录 + 写 `locales`（主语言文件留根——`locales.root`
+就是默认语言）。**取消与「无交互面」都不算同意**，一律中止且不写任何文件。
+
+**插件不注册同名 `ask_user_question` 工具**（出厂
+`@deepseek-ai/dsh-tool-ask-user` 已提供）；直接用 `userQuestions` 服务不违反
+这条约束。
+
+**命令数 = 2**，独立登记、不计入 `TOOL_COUNT`：`TOOL_COUNT` 只数 `vitepress_*`
+工具（当前 6，终态 9），命令是另一类注册面。
 
 ## 配置单元布局
 

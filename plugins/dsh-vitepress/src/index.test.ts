@@ -17,8 +17,17 @@ import type { Context } from '@deepseek-ai/cordis';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { apply, inject, name, TOOL_COUNT } from './index.ts';
+import { COMMAND_NAMES } from './commands/index.ts';
 import { PROJECT_TOOL_NAMES } from './tools/project-tools.ts';
 import { SERVE_TOOL } from './tools/serve-tool.ts';
+import { DETECT_TOOL } from './tools/detect-tool.ts';
+import { INIT_TOOL } from './tools/init-tool.ts';
+import {
+  PANEL_SERVE_ROUTE,
+  PANEL_SETTINGS_ROUTE,
+  PANEL_STATE_ROUTE,
+  PANEL_WORKSPACES_ROUTE,
+} from './host/panel-routes.ts';
 
 /** 被注册工具的最小结构面（本卡只断言 name）。 */
 interface RegisteredTool {
@@ -29,17 +38,31 @@ interface StubCtx {
   ctx: Context;
   tools: RegisteredTool[];
   disposers: Array<() => void>;
+  /** 服务表（可后补，模拟服务晚就绪）。 */
+  services: Record<string, unknown>;
+  /** 触发待定的惰性注入回调（模拟 webServer 晚于插件就绪）。 */
+  flushInject(): void;
 }
 
-/** 最小 cordis 上下文假体：effect 立即执行，清理函数收集。 */
+/**
+ * 最小 cordis 上下文假体。
+ *
+ * - `effect` 立即执行，清理函数收集；
+ * - `get` 按 key 返回服务，缺省 undefined（模拟服务未就绪）；
+ * - `inject` 复刻 cordis 的惰性语义：依赖齐备时**立即**触发回调，否则挂起，
+ *   待服务补齐后由 `flushInject()` 触发——面板路由的注册时机就靠它钉住。
+ */
 function stubCtx(services: Record<string, unknown> = {}): StubCtx {
   const tools: RegisteredTool[] = [];
   const disposers: Array<() => void> = [];
+  const serviceTable: Record<string, unknown> = { ...services };
+  let pending: (() => void) | undefined;
+  const runEffect = (fn: () => (() => void) | void): void => {
+    const disposer = fn();
+    if (typeof disposer === 'function') disposers.push(disposer);
+  };
   const ctx = {
-    effect: (fn: () => (() => void) | void) => {
-      const disposer = fn();
-      if (typeof disposer === 'function') disposers.push(disposer);
-    },
+    effect: runEffect,
     tools: {
       register: (tool: RegisteredTool) => {
         tools.push(tool);
@@ -47,16 +70,64 @@ function stubCtx(services: Record<string, unknown> = {}): StubCtx {
       },
     },
     // 软服务按 key 返回：缺省 undefined（模拟服务未就绪）。
-    get: (key: string) => services[key],
+    get: (key: string) => serviceTable[key],
+    inject: (deps: string[], callback: (sub: Context) => void) => {
+      const fire = (): void => {
+        const sub = {
+          effect: runEffect,
+          tools: ctx.tools,
+          get: (key: string) => serviceTable[key],
+          webServer: serviceTable['webServer'],
+        } as unknown as Context;
+        callback(sub);
+      };
+      if (deps.every((dep) => serviceTable[dep] !== undefined)) {
+        fire();
+      } else {
+        pending = fire;
+      }
+      return {} as never;
+    },
   } as unknown as Context;
-  return { ctx, tools, disposers };
+  return {
+    ctx,
+    tools,
+    disposers,
+    services: serviceTable,
+    flushInject: () => {
+      pending?.();
+      pending = undefined;
+    },
+  };
+}
+
+/** 包清单里本插件关心的字段（契约断言用）。 */
+interface PackageManifest {
+  name?: string;
+  type?: string;
+  main?: string;
+  private?: boolean;
+  exports?: Record<string, string>;
+  files?: string[];
+  scripts?: Record<string, string>;
+  devDependencies?: Record<string, string>;
+  dependencies?: Record<string, string>;
+  peerDependencies?: Record<string, string>;
+  dsh?: {
+    bundle?: { patch?: string };
+    client?: {
+      platform?: string;
+      immediately?: boolean;
+      inject?: string[];
+    };
+  };
 }
 
 /** 读包清单（契约断言用）。 */
-function readPackageJson(): Record<string, unknown> {
+function readPackageJson(): PackageManifest {
   return JSON.parse(
     readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
-  ) as Record<string, unknown>;
+  ) as PackageManifest;
 }
 
 let isolatedHome: string | undefined;
@@ -102,13 +173,13 @@ describe('dsh-vitepress', () => {
     ).toBe(true);
   });
 
-  it('注册的工具数与 TOOL_COUNT 一致（卡3 为 4）', () => {
+  it('注册的工具数与 TOOL_COUNT 一致（卡4 为 6）', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     const { ctx, tools } = stubCtx();
 
     apply(ctx);
 
-    expect(TOOL_COUNT).toBe(4);
+    expect(TOOL_COUNT).toBe(6);
     expect(tools).toHaveLength(TOOL_COUNT);
   });
 
@@ -123,7 +194,33 @@ describe('dsh-vitepress', () => {
     for (const toolName of names) {
       expect(toolName.startsWith('vitepress_')).toBe(true);
     }
-    expect(names).toEqual([...PROJECT_TOOL_NAMES, SERVE_TOOL]);
+    expect(names).toEqual([
+      ...PROJECT_TOOL_NAMES,
+      SERVE_TOOL,
+      DETECT_TOOL,
+      INIT_TOOL,
+    ]);
+  });
+
+  it('命令数独立登记：两条斜杠命令不计入 TOOL_COUNT', () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const registered: string[] = [];
+    const { ctx } = stubCtx({
+      commands: {
+        register: (definition: { name: string }) => {
+          registered.push(definition.name);
+          return () => {};
+        },
+      },
+    });
+
+    apply(ctx);
+
+    // 命令是独立注册面：TOOL_COUNT 只数 vitepress_* 工具，命令单列。
+    expect(COMMAND_NAMES).toEqual(['vitepress-theme', 'vitepress-i18n']);
+    expect(registered).toEqual([...COMMAND_NAMES]);
+    expect(COMMAND_NAMES).toHaveLength(2);
+    expect(TOOL_COUNT).toBe(6);
   });
 
   it('装载后清理函数可安全调用且可重复调用', () => {
@@ -139,14 +236,76 @@ describe('dsh-vitepress', () => {
     }
   });
 
-  it('清理函数覆盖三类副作用（工具 / 进程 / 监听）', () => {
+  it('清理函数覆盖六类副作用（工具 / 引导 section / 命令 / 面板路由 / 进程 / 监听）', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
-    const { ctx, disposers } = stubCtx();
+    const { ctx, disposers } = stubCtx({
+      webServer: { register: () => () => {} },
+    });
 
     apply(ctx);
 
-    // 卡3 起有三段 effect：工具注册、子进程清理、配置面监听。
-    expect(disposers.length).toBe(3);
+    // 卡4 起有六段 effect：工具注册、引导 section、命令面、面板路由、子进程清理、配置面监听。
+    expect(disposers.length).toBe(6);
+  });
+
+  it('webServer 缺席时不登记面板路由（插件照常装载，工具面不受影响）', () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const { ctx, tools, disposers } = stubCtx();
+
+    apply(ctx);
+
+    expect(tools).toHaveLength(TOOL_COUNT);
+    // 惰性注入的子 fiber 保持 PENDING：没有面板路由，也就没有它的清理函数。
+    expect(disposers.length).toBe(5);
+  });
+
+  it('webServer 可用时注册面板数据路由（四条）', () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const routes: string[] = [];
+    const { ctx, disposers } = stubCtx({
+      webServer: {
+        register: (route: { path: string }) => {
+          routes.push(route.path);
+          return () => {};
+        },
+      },
+    });
+
+    apply(ctx);
+
+    expect(routes).toEqual([
+      PANEL_WORKSPACES_ROUTE,
+      PANEL_STATE_ROUTE,
+      PANEL_SETTINGS_ROUTE,
+      PANEL_SERVE_ROUTE,
+    ]);
+    expect(disposers.length).toBe(6);
+  });
+
+  it('webServer 晚于插件就绪时补注册面板路由（惰性注入）', () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const routes: string[] = [];
+    const stub = stubCtx();
+
+    apply(stub.ctx);
+    // 插件装载时 webServer 还没就绪：路由尚未注册，插件面照常可用。
+    expect(routes).toEqual([]);
+    expect(stub.tools).toHaveLength(TOOL_COUNT);
+
+    stub.services['webServer'] = {
+      register: (route: { path: string }) => {
+        routes.push(route.path);
+        return () => {};
+      },
+    };
+    stub.flushInject();
+
+    expect(routes).toEqual([
+      PANEL_WORKSPACES_ROUTE,
+      PANEL_STATE_ROUTE,
+      PANEL_SETTINGS_ROUTE,
+      PANEL_SERVE_ROUTE,
+    ]);
   });
 
   it('装载时默认零监听（enabled 缺省 false）', () => {
@@ -227,7 +386,7 @@ describe('dsh-vitepress', () => {
     expect(pkg.files).toContain('docs');
   });
 
-  it('工具数在 README 与 bundle 架构文档里登记为 4', () => {
+  it('工具数在 README 与 bundle 架构文档里登记为 6', () => {
     const readme = readFileSync(
       new URL('../README.md', import.meta.url),
       'utf8',
@@ -237,29 +396,45 @@ describe('dsh-vitepress', () => {
       'utf8',
     );
 
-    expect(readme).toContain('**工具数 = 4**');
-    expect(readme).toContain('| 卡 3 监听 + 进程');
-    expect(architecture).toContain('## 工具数登记（当前 = 4）');
-    expect(architecture).toContain('**卡 3 = 4**');
+    expect(readme).toContain('**工具数 = 6**');
+    expect(readme).toContain('| 卡 4 引导 + 面板');
+    expect(architecture).toContain('## 工具数登记（当前 = 6）');
+    expect(architecture).toContain('**卡 4 = 6**');
   });
 
   it('依赖策略：框架包只进 devDependencies 且不进运行时依赖', () => {
     const pkg = readPackageJson();
-    const devDependencies = (pkg.devDependencies ?? {}) as Record<
-      string,
-      string
-    >;
+    const devDependencies = pkg.devDependencies ?? {};
 
     // 框架包（cordis / dsh-tools / dsh-atomic-write / dsh-home-paths /
-    // dsh-workspace）由宿主提供，只作类型与开发期依赖。
+    // dsh-workspace / dsh-system-prompt / dsh-host-webserver）由宿主提供，
+    // 只作类型与开发期依赖；react 系与 esbuild 只服务 client 半区构建。
     expect(Object.keys(devDependencies).sort()).toEqual([
       '@deepseek-ai/cordis',
       '@deepseek-ai/dsh-atomic-write',
       '@deepseek-ai/dsh-home-paths',
+      '@deepseek-ai/dsh-host-webserver',
+      '@deepseek-ai/dsh-system-prompt',
       '@deepseek-ai/dsh-tools',
       '@deepseek-ai/dsh-workspace',
+      '@types/react',
+      '@types/react-dom',
+      'esbuild',
+      'react',
+      'react-dom',
     ]);
     expect(pkg.dependencies).toBeUndefined();
     expect(pkg.peerDependencies).toBeUndefined();
+  });
+
+  it('client 半区接线：exports / files / dsh.client / 构建脚本齐备', () => {
+    const pkg = readPackageJson();
+    expect(pkg.exports?.['./client']).toBe('./client/index.js');
+    expect(pkg.files).toContain('client');
+    expect(pkg.files).toContain('scripts');
+    expect(pkg.dsh?.client?.platform).toBe('web');
+    expect(pkg.dsh?.client?.immediately).toBe(true);
+    expect(pkg.scripts?.['build:client']).toBe('node scripts/build-client.ts');
+    expect(pkg.scripts?.prepare).toBe('node scripts/build-client.ts');
   });
 });

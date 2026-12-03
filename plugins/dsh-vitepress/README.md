@@ -3,9 +3,10 @@
 dsh（DeepSeek Harness）的 VitePress 文档站插件：**检测项目是否为 VitePress 项目**、
 按工作区持久化文档配置、按需在线验证（默认关闭）、会话内引导创建与侧栏配置面板。
 
-> 本包当前处于系列开发中（卡 3 / 共 10 卡）。卡 1 落包骨架与检测纯函数，
+> 本包当前处于系列开发中（卡 4 / 共 10 卡）。卡 1 落包骨架与检测纯函数，
 > 卡 2 落按工作区隔离的配置持久化与 3 个项目工具，卡 3 落配置面监听与
-> vitepress 进程管理，**工具数 = 4**。
+> vitepress 进程管理，卡 4 落检测/建站工具、system-prompt 引导、命令面与
+> 侧栏配置面板，**工具数 = 6**。
 
 ## 状态与工具数口径
 
@@ -32,11 +33,25 @@ Node 原生 type-stripping 仅在 link 形态下可用，实体安装（git/npm/
 dsh plugin --profile test add link:<仓库绝对路径>/plugins/dsh-vitepress
 ```
 
+⚠️ **侧栏面板（client 半区）需要先构建**：`client/index.js` 是 `scripts/build-client.ts`
+的 esbuild 产物，按仓库纪律**不入库**（与 `dsh-open-design` / `dsh-anytype` 一致），
+而 `package.json` 的 `exports["./client"]` 指向它。所以 link 安装后必须跑一次：
+
+```sh
+pnpm --filter @zhidal/dsh-vitepress run build:client
+```
+
+否则宿主找不到 client 产物，**面板静默缺失**（工具面与引导链路不受影响）。
+`prepare` 脚本已挂 `build:client`，`pnpm install` 时会自动执行一次。
+
 `cordis.patch.yml` 提供单条 insert 插件行，行 id 与入口导出的 `name`
 （`dsh-vitepress`）一致。**不**声明行级 `inject`：cordis 的 inject 是硬依赖，
 服务缺失时整个 fiber 停在 INACTIVE、`apply` 根本不执行，而本插件没有任何必须
 依赖的 web 面——声明 `webServer` 会让它在 headless / CLI profile 下完全不装载。
-卡 4 真正注册侧栏面板数据路由时再追加。
+卡 4 定了面板数据通道后结论不变：**不**声明行级 `inject`。面板路由改走**惰性注入**
+（`ctx.inject(['webServer'], …)`）——子 fiber 在 webServer 就绪时才触发回调，
+缺席时保持 PENDING，六个工具与引导链路照常可用；这也是本仓既有做法
+（`plugins/dsh-llm-fallback/src/index.ts:414`、`plugins/dsh-kanban/src/index.ts:365`）。
 
 ## 检测纯函数（卡 1）
 
@@ -106,7 +121,7 @@ id——含 `/`、`:`、空格、超长 UTF-8——都得到合法且不超长�
 走 `@deepseek-ai/dsh-atomic-write`（随机后缀兄弟 + rename），读者只会看到旧的
 完整内容或新的完整内容。不做跨进程文件锁（单实例假设）。
 
-## 工具（卡 2 + 卡 3）
+## 工具（卡 2 + 卡 3 + 卡 4）
 
 | 工具                       | 作用                                                      |
 | -------------------------- | --------------------------------------------------------- |
@@ -114,6 +129,8 @@ id——含 `/`、`:`、空格、超长 UTF-8——都得到合法且不超长�
 | `vitepress_project_remove` | 按 root 移除项目；未登记返回 `removed=false` + `notFound` |
 | `vitepress_project_list`   | 列当前工作区项目；`allWorkspaces=true` 返回跨工作区聚合   |
 | `vitepress_serve`          | 手动启停 vitepress 进程（`action=start\|stop\|status`）   |
+| `vitepress_detect`         | 检测当前工作区是否为 VitePress 项目（幂等，首检状态落盘） |
+| `vitepress_init`           | 按项目上下文初始化文档站骨架（幂等，不装依赖）            |
 
 **工作区归属由工具自动判定，不需要入参**：`exec.agent.session.header.cwd` →
 `ctx.workspaceRegistry.resolveByPath(cwd)`。任一步失败都返回明确错误，**绝不
@@ -235,8 +252,161 @@ Windows 上 `taskkill /PID <pid> /T /F` 兜底整树；POSIX 用 `detached` + �
 
 `enabled` 被定义为**全局开关**，因此监听覆盖全部 `enabled` 工作区已登记的
 项目，而不是「当前会话所属工作区」——`apply` 没有会话上下文。按会话裁剪的是
-`vitepress_serve`。改 `enabled` 或新增项目后需要重载插件才会重建监听（卡 4 的
-设置面板会补上热重建）。
+`vitepress_serve`。⚠️ **改 `enabled` 或新增项目后仍需重载插件才会重建监听**：
+卡 4 的侧栏面板能把 `enabled` 写进工作区单元，但监听列表是在 `apply` 期按当时的
+单元快照建的，面板写入不触发热重建。这是已知缺口，写在「剩余风险」里，不靠
+「面板已经能改开关」含糊过去。
+
+## 引导链路（卡 4）
+
+引导面由三块组成：一个 **system-prompt section** + 两个工具（`vitepress_detect` /
+`vitepress_init`）。
+
+### section 只提示一次
+
+引导文案注册为 `dsh-vitepress-guide` section（`@deepseek-ai/dsh-system-prompt`，
+`order = 700`，落在行为准则区与工具说明区之间），正文**纯静态**、不含任何项目
+上下文（上下文由 agent 在调用工具时现取，避免每次会话都注入一大段废话）。
+
+提示条件是三条**同时成立**：① 当前项目不是文档站 ② 该工作区没有登记任何项目
+③ 该工作区的 `askedCreate` 为 false。第三条由「已问过创建」的持久化状态保证，
+所以**同一个工作区不会被反复追问**。`vitepress_detect` 只在调用方显式传
+`markAsked: true` 时才置位——检测本身不置位，否则会出现「没问过却再也不会问」
+的死角。
+
+`systemPrompt` 服务是**插件级硬依赖**（`export const inject = ['tools', 'systemPrompt']`），
+与 cordis.patch.yml 的行级 inject 是两回事。这条依赖**不增加**不可用风险：宿主
+`tools` 服务自身就 `inject: ['systemPrompt']`，而本插件已经硬注入 `tools`，
+`systemPrompt` 必然随之就绪。即便如此，运行时仍保留一道防御——读服务本身抛错
+时只告警并跳过 section，工具面照常可用。
+
+### detect / init 的分工
+
+`vitepress_detect` 走 `src/detect.ts` 的纯函数（卡 1），把首检结果落进工作区
+单元的 `probed` 字段（只存信号摘要，不存整棵目录树）。同一工作区重复调用直接
+回缓存（`alreadyProbed: true`），不重复读文件系统；`force: true` 可强制重检。
+
+`vitepress_init` 落地三样东西：`<docsRoot>/index.md`（home layout）、
+`<docsRoot>/.vitepress/config.mts`、以及 `package.json` 里的
+`devDependencies.vitepress` 与三条脚本（`docs:dev` / `docs:build` /
+`docs:preview`）。
+
+| 边界     | 行为                                                           |
+| -------- | -------------------------------------------------------------- |
+| 幂等     | 已有 `.vitepress/` 或已有 `docs:dev` 脚本 → 拒绝覆盖，返回现状 |
+| `force`  | 显式 `force: true` 才允许覆盖配置（`index.md` 永不覆盖）       |
+| 不装依赖 | 只写声明 + 给 `installHint`（按 lock 文件探测 pnpm/npm/yarn）  |
+| 社区主题 | 只在 `themeHint` 提示需自行安装，**不**写进 devDependencies    |
+| i18n     | 仅当工作区 `i18n.enabled` 为真时写 `locales` 骨架              |
+| 目录逃逸 | `docsRoot` 逃出项目根 → 明确报错                               |
+
+语言判定先看项目（读 README.md / package.json，CJK 字符按 4 倍权重计），再看
+宿主语言；主语言落 `root` key，另一语言作附加 locale。写入配置时**保留**既有
+`port` / `customContext`。
+
+### 检索指引：先 search 再 read
+
+引导 section 里带一条检索纪律：**知识索引是导航，不是全文**。需要项目细节时先调
+`vitepress_wiki_search` 定位条目，命中后再调 `vitepress_wiki_read` 取那一篇的
+正文；不要把索引当全文读，也不要凭索引标题猜内容。
+
+section **不含**知识索引正文——那由扩 3 负责（它把索引自动注入本轮上下文），
+重复塞正文会双重占用上下文。两个检索工具由扩 3 落地，卡 4 只是先把口径写进
+引导文案。
+
+## 侧栏配置面板（卡 4）
+
+面板是 client 半区（React），数据通道在 host 半区：`src/host/panel-routes.ts`
+经 `ctx.webServer.register` 注册四条**同源**路由。
+
+| 路由                        | 方法 | 作用                                                            |
+| --------------------------- | ---- | --------------------------------------------------------------- |
+| `/dsh-vitepress/workspaces` | GET  | 可选工作区列表（id / path / title）                             |
+| `/dsh-vitepress/state`      | GET  | 所选工作区的面板状态（登记项目 + 运行态 + 设置）                |
+| `/dsh-vitepress/settings`   | POST | 写设置面（`enabled` / `defaultTheme` / `i18n` / `knowledge.*`） |
+| `/dsh-vitepress/serve`      | POST | 起停 / 查询该工作区已登记项目的进程                             |
+
+**为什么用 `webServer.register` 而不是 `remote.commands`**：① 零新概念，
+面板与工具共用一条 HTTP 通道，不必再桥一套命令协议；② 同源，免鉴权与 CORS
+折腾；③ 路由与 handler 都是可读代码，调试时直接看网络面板。代价是
+**webServer 路由没有会话上下文**——所以 `workspaceId` 由客户端显式带在 query 上。
+
+⚠️ **因此工作区由用户在面板里选**：宿主会话快照不带工作区 id（客户端无从推断
+「当前会话属于哪个工作区」），面板顶部提供工作区选择器，选择结果记在
+localStorage，首屏默认取列表第一个。**跨工作区隔离由 host 侧强制**：状态与
+进程路由都只按 `workspaceId` 过滤，写设置也只写该工作区单元。别的工作区的项目
+不会出现在面板里。
+
+面板只写 `enabled` / `defaultTheme` / `i18n.enabled` / `knowledge.*`，**不碰**
+`probed` / `askedCreate` / `projects`——前两者是引导链路的状态，后者在
+`vitepress_project_add` 手里，面板与它们不双写。`knowledge.*` 是面板的**唯一**
+写入口，扩 3（知识桥接）只读不写。
+
+`webServer` 走**惰性注入**（`ctx.inject(['webServer'], …)`）：服务就绪才触发子
+fiber 并注册路由，缺席则子 fiber 保持 PENDING——面板没有路由，六个工具与引导
+链路照常可用。因此插件行**不需要** `inject: [webServer]`（行级 inject 是硬依赖，
+会让整个插件在非 web profile 下停摆）。
+
+### client 半区怎么来的
+
+面板 UI 是 client 半区（React），宿主以 classic script 加载它的构建产物：
+
+```
+plugins/dsh-vitepress/
+├── client/src/{main.tsx,plugin.tsx,constants.ts,dict.ts,types.ts,api.ts,logic.ts,theme.ts,theme.css}
+├── client/src/components/{VitePressPanel.tsx,VitePressIcon.tsx}
+├── client/src/api.test.ts
+├── scripts/build-client.ts      # esbuild 打包
+└── client/index.js              # 构建产物（.gitignore 忽略，不入库）
+```
+
+`scripts/build-client.ts` 用 esbuild 的 `--format=cjs` 打包，再用 banner/footer
+把产物包进 `globalThis.__ModuleLoader__.load({ id, factory })` 闭包（`id` 从
+package.json 读，必须与包名一致，否则宿主 boot graph 报 "loaded without
+registering"）。**react / react-dom / react/jsx-runtime 全部 external**——宿主
+seed 表提供它们，打包第二份 React 会让 hooks 跨副本调用而崩。手写 CSS 经
+esbuild 压缩后以 `__PANEL_CSS__` 注入产物，运行时由 `theme.ts` 同步挂
+`<style data-plugin-css>`（宿主认领与清理）。
+
+构建断言（失败即非零退出）：CSS 非空、无 `box-sizing`（禁全局 reset 污染宿主
+DOM）、无硬编码颜色（hex/rgb/hsl）、必须含 `--dsw-alias-`；产物不得含 React
+实现特征（`__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED`）与
+`react-dom.production`，必须含 `data-plugin-css` 与 `--dsw-alias-`。
+
+面板样式**只用 `--dsw-alias-*` token**，不写死颜色也不引入 Tailwind（Tailwind
+的 preflight 会全局 reset 宿主 DOM）；**不用 iframe**——浏览链接走宿主浏览器
+（`target="_blank"`）。文案全走 `t()`（`client/src/dict.ts` 的中英双语字典），
+组件里不出现中英文字面量。
+
+## 命令面（卡 4）
+
+注册两条斜杠命令（`@deepseek-ai/dsh-commands`）：
+
+| 命令              | 作用                                         |
+| ----------------- | -------------------------------------------- |
+| `vitepress-theme` | 改主题风格（先 `ask_user_question` 确认）    |
+| `vitepress-i18n`  | 切换多语言（破坏性变更，先确认，拒绝即中止） |
+
+**命令自己完成确认与执行**：宿主命令语义是「对接收方 agent 执行，**不把命令送进
+模型**」，返回值直接进 UI——模型看不到命令结果。因此「问用户」不能指望 agent
+接手：插件直接调 `ctx.userQuestions.ask()`（宿主 `@deepseek-ai/dsh-user-questions`
+的同一服务，出厂 `ask_user_question` 工具只是它的 model-facing 包装）弹确认卡，
+拿到选择后**在命令内完成确定性改造**：
+
+| 命令              | 确认后做什么                                                                                                           |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `vitepress-theme` | 写 `.vitepress/theme/index.ts` 主题入口（VitePress v1 的 config **没有** `theme` 键）+ 同步工作区单元的 `defaultTheme` |
+| `vitepress-i18n`  | 主语言文件**留根**（`locales.root` = 默认语言）、建次语言目录与 `index.md` 占位、写 `locales`、置 `i18n.enabled`       |
+
+**命令数 = 2**（`vitepress-theme` / `vitepress-i18n`），独立登记、不计入
+`TOOL_COUNT`。
+
+**取消与「无交互面」都不算同意**：用户拒绝、题目被跳过、或宿主没有问答服务时，
+命令直接中止且**不写任何文件**。插件**不注册**同名 `ask_user_question` 工具——
+出厂 `@deepseek-ai/dsh-tool-ask-user` 已提供，注册同名会撞车；直接用
+`userQuestions` 服务不违反这条约束。
+
+命令数**独立登记**，不计入 `TOOL_COUNT`（工具数只数 `vitepress_*` 工具）。
 
 ## 开发
 

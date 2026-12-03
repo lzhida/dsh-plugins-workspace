@@ -303,7 +303,16 @@ export function isAbsoluteRoot(value: string): boolean {
  * @param docsRoot 已归一的文档目录。
  */
 export function isEscapingDocsRoot(docsRoot: string): boolean {
-  return docsRoot === '..' || docsRoot.startsWith('../');
+  // V2 评审（MUST-FIX 6）：仅拦顶层 `..` 会被中段逃逸绕过（`a/../../b`、
+  // `sub/..`）。docsRoot 最终以 `join(root, docsRoot, ...)` 参与 IO，反斜杠
+  // 在 Windows 上同样是分隔符——先归一成 `/`，再按段检查。
+  const normalized = docsRoot.replaceAll('\\', '/');
+  if (posix.isAbsolute(normalized) || win32.isAbsolute(docsRoot)) {
+    return true;
+  }
+  // 任何一段是 `..` 都可能折叠出项目根（`sub/..` 回到根本身同样不该被当作
+  // 合法 docsRoot——docsRoot 必须指向项目根下的子目录）。
+  return normalized.split('/').includes('..');
 }
 
 /** 解析自定义上下文；结构不合法时丢弃（宁缺勿错）。 */

@@ -9,14 +9,24 @@
  * 工具数口径（四处登记保持一致，卡5 再收录第五处仓库级用户文档）：
  *   - 卡1：0 个工具——只落包骨架与检测纯函数；
  *   - 卡2：3 个工具——vitepress_project_add / remove / list；
- *   - 卡3（本卡）：+1（vitepress_serve）= **4 个工具**；
- *   - 卡4：+2（vitepress_detect / vitepress_init）= 6；
+ *   - 卡3：+1（vitepress_serve）= 4 个工具；
+ *   - 卡4（本卡）：+2（vitepress_detect / vitepress_init）= **6 个工具**；
  *   - 补A：+1（vitepress_build）= 7；
  *   - 扩3：+2（vitepress_wiki_search / vitepress_wiki_read）= **9（终态）**。
- *   TODO(卡4)：本卡 TOOL_COUNT = 4，卡4 落地 vitepress_detect / vitepress_init
- *   时同步改为 6，并在本注释、README.md、docs/bundle-architecture.md 与契约
- *   测试（src/index.test.ts）四处同步该数字；卡5 再补
- *   docs/plugins/dsh-vitepress/index.md 这第五处。
+ *   TODO(补A)：本卡 TOOL_COUNT = 6，补A 落地 vitepress_build 时同步改为 7；
+ *   扩3 落地两个检索工具时改为 9。四处登记（本注释、README.md、
+ *   docs/bundle-architecture.md、契约测试 src/index.test.ts）必须同步，
+ *   卡5 再补 docs/plugins/dsh-vitepress/index.md 这第五处。
+ *
+ * 命令数独立登记：卡4 注册 2 条面向人的斜杠命令（vitepress-theme /
+ * vitepress-i18n），**不计入 TOOL_COUNT**。
+ *
+ * 面板数据通道：host 半区经 `webServer.register` 暴露 4 条路由
+ * （workspaces / state / settings / serve），client 半区经同源 fetch 消费。
+ * `webServer` 走**惰性注入**（`ctx.inject(['webServer'], …)`，不进行级
+ * inject）：webServer 缺席时子 fiber 保持 PENDING，插件照常可用（六个工具 +
+ * 引导 + 命令都在），只是面板拿不到数据；`workspaceRegistry` 在**每次请求
+ * 时**软取（它的提供方初始化是 async，apply 期取值会拿到 undefined）。
  *
  * 副作用纪律：一切副作用（事件监听、定时器、子进程、监听器）都必须经
  * ctx.effect 登记，其返回的清理函数由 cordis 在插件卸载时调用。本卡起有两类
@@ -32,6 +42,11 @@ import {
   PROJECT_TOOL_NAMES,
 } from './tools/project-tools.ts';
 import { createServeTool, SERVE_TOOL } from './tools/serve-tool.ts';
+import { createDetectTool, DETECT_TOOL } from './tools/detect-tool.ts';
+import { createInitTool, INIT_TOOL } from './tools/init-tool.ts';
+import { registerGuideSection } from './prompt/section.ts';
+import { registerCommands } from './commands/index.ts';
+import { registerPanelRoutes } from './host/panel-routes.ts';
 import { createServeManager } from './process.ts';
 import {
   createConfigSurfaceWatcher,
@@ -77,6 +92,47 @@ export type {
 } from './store.ts';
 export { PROJECT_TOOL_NAMES } from './tools/project-tools.ts';
 export { SERVE_TOOL } from './tools/serve-tool.ts';
+export { DETECT_TOOL, createDetectTool } from './tools/detect-tool.ts';
+export {
+  INIT_TOOL,
+  INIT_CONFIG_FILE,
+  INIT_SCRIPT_BUILD,
+  INIT_SCRIPT_DEV,
+  INIT_SCRIPT_PREVIEW,
+  createInitTool,
+} from './tools/init-tool.ts';
+export {
+  COMMAND_I18N,
+  COMMAND_NAMES,
+  COMMAND_THEME,
+  registerCommands,
+} from './commands/index.ts';
+export {
+  PANEL_ROUTE_PREFIX,
+  PANEL_SERVE_ROUTE,
+  PANEL_SETTINGS_ROUTE,
+  PANEL_STATE_ROUTE,
+  PANEL_WORKSPACES_ROUTE,
+  parseServeCommand,
+  parseSettingsPatch,
+  registerPanelRoutes,
+  toPanelState,
+} from './host/panel-routes.ts';
+export type {
+  PanelKnowledge,
+  PanelProject,
+  PanelServeCommand,
+  PanelSettingsPatch,
+  PanelState,
+  PanelWorkspace,
+  PanelWorkspacesResponse,
+} from './host/panel-routes.ts';
+export {
+  SECTION_NAME,
+  SECTION_ORDER,
+  SECTION_TEXT,
+  registerGuideSection,
+} from './prompt/section.ts';
 export {
   buildServeArgs,
   createServeManager,
@@ -106,16 +162,22 @@ export const name = 'dsh-vitepress';
  *
  * 契约测试与 README 登记同一常量，避免数字漂移。
  */
-export const TOOL_COUNT = 4;
+export const TOOL_COUNT = 6;
 
 /**
- * 依赖注入：宿主工具注册面。
+ * 依赖注入：宿主工具注册面 + system-prompt 引导面。
  *
  * 卡2 起工具面真正落地，必须等 ctx.tools 就绪。`workspaceRegistry` **不**
  * 进 inject——它在工具调用时软取（缺失时工具返回明确错误），硬注入会让
  * 插件在无工作区注册表的宿主形态下整个停摆，连检测纯函数都不可用。
+ *
+ * 卡4 追加 `systemPrompt`：引导 section 需要它（卡面「inject
+ * @deepseek-ai/dsh-system-prompt 注册引导 section」）。这条依赖**不增加**
+ * 不可用风险——宿主 `tools` 服务自身就 `inject: ['systemPrompt']`
+ * （`packages/core/tools/src/index.ts:790`），而本插件已经硬注入 `tools`，
+ * 两者必然同时就绪。
  */
-export const inject: string[] = ['tools'];
+export const inject: string[] = ['tools', 'systemPrompt'];
 
 /**
  * 收集已登记的项目，转成监听目标。
@@ -164,10 +226,13 @@ async function collectWatchTargets(
 /**
  * 插件装配。
  *
- * 三类副作用分别登记：
- *  1. 四个工具注册（含 serve）；
- *  2. 进程管理器的清理（卸载时 await 整树 kill）；
- *  3. 配置面监听器的清理（仅 enabled 的工作区才真正启动监听）。
+ * 六类副作用分别登记：
+ *  1. 六个工具注册（含 serve / detect / init）；
+ *  2. 引导 section 的清理；
+ *  3. 斜杠命令的清理；
+ *  4. 面板数据路由的清理（惰性注入子 fiber 内登记，webServer 缺席时不产生）；
+ *  5. 进程管理器的清理（卸载时 await 整树 kill）；
+ *  6. 配置面监听器的清理（仅 enabled 的工作区才真正启动监听）。
  *
  * @param ctx cordis 上下文（tools 已就绪）。
  */
@@ -188,13 +253,56 @@ export function apply(ctx: Context): void {
         ctx.tools.register(tool),
       ),
       ctx.tools.register(createServeTool(ctx, manager, { warn })),
+      ctx.tools.register(createDetectTool(ctx, { warn })),
+      ctx.tools.register(createInitTool(ctx, { warn })),
     ];
     console.log(
-      `[${name}] registered ${disposers.length} tools: ${[...PROJECT_TOOL_NAMES, SERVE_TOOL].join(', ')}`,
+      `[${name}] registered ${disposers.length} tools: ${[
+        ...PROJECT_TOOL_NAMES,
+        SERVE_TOOL,
+        DETECT_TOOL,
+        INIT_TOOL,
+      ].join(', ')}`,
     );
     return () => {
       for (const dispose of disposers) dispose();
     };
+  });
+
+  // 引导 section：直读 ctx.systemPrompt（插件已 inject 该依赖），缺失时跳过（工具面仍可用）。
+  ctx.effect(() => {
+    const dispose = registerGuideSection(ctx, warn);
+    return () => {
+      dispose?.();
+    };
+  });
+
+  // 命令面：面向人的斜杠命令，与工具面独立（命令数不计入 TOOL_COUNT）。
+  ctx.effect(() => {
+    const disposers = registerCommands(ctx, warn, { configDir, warn });
+    return () => {
+      for (const dispose of disposers) dispose();
+    };
+  });
+
+  // 面板数据通道（host 半区）：webServer 走**惰性注入**——`ctx.inject` 的子
+  // fiber 在服务就绪时才触发回调；webServer 缺席时子 fiber 保持 PENDING，
+  // 插件其余能力（六个工具 / 引导 / 命令）照常可用，面板只是没有路由。
+  //
+  // 为什么不用行级 inject：inject 是硬依赖，服务缺失会让本插件整条 fiber
+  // INACTIVE、`apply` 根本不执行（六个工具会一起消失）。
+  // 为什么不用 apply 期软取：`ctx.get` 只返回提供方 fiber 已 ACTIVE 的服务，
+  // webServer 稍晚就绪就永远拿不到路由——惰性注入等的就是那一刻。
+  ctx.inject(['webServer'], (webCtx: Context) => {
+    webCtx.effect(() => {
+      const disposers = registerPanelRoutes(webCtx, warn, {
+        manager,
+        configDir,
+      });
+      return () => {
+        for (const dispose of disposers) dispose();
+      };
+    });
   });
 
   // 子进程清理：卸载时 await 整树 kill 完成再返回，不留孤儿 vitepress。

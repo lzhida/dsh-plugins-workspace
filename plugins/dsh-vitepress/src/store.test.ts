@@ -19,6 +19,7 @@ import {
   DEFAULT_THEME,
   DEFAULT_TOKEN_BUDGET,
   findProjectIndex,
+  isEscapingDocsRoot,
   listProjectsByWorkspace,
   listUnitDocuments,
   loadDefaults,
@@ -104,6 +105,27 @@ describe('dsh-vitepress store', () => {
       expect(fileName).toBe(workspaceUnitFileName(id));
     }
     expect(workspaceUnitFileName('a')).not.toBe(workspaceUnitFileName('b'));
+  });
+
+  it('isEscapingDocsRoot 拦下中段 .. 与绝对路径（不只顶层 ..）', () => {
+    // 合法输入照常放行。
+    for (const ok of ['docs', 'website', 'docs/zh', 'a/b/c']) {
+      expect(isEscapingDocsRoot(ok)).toBe(false);
+    }
+    // 顶层与中段 `..`、反斜杠形态、绝对路径全部拦截（V2 评审 MUST-FIX 6）。
+    const escaping = [
+      '..',
+      '../escape',
+      'a/../../b',
+      'sub/..',
+      '..\\escape',
+      'docs\\..\\other',
+      'C:\\elsewhere',
+      '/etc/passwd',
+    ];
+    for (const bad of escaping) {
+      expect(isEscapingDocsRoot(bad)).toBe(true);
+    }
   });
 
   it('代码缺省：所有开关默认关闭、预算 1200、主题 default', () => {

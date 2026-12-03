@@ -632,13 +632,19 @@ describe('dsh-vitepress project tools', () => {
     expect(isAbsoluteRoot('C:')).toBe(false);
   });
 
-  it('docsRoot 越界判定拦住 .. 逃逸', () => {
+  it('docsRoot 越界判定拦住 .. 逃逸（含中段 ..，V2 评审 MUST-FIX 6）', () => {
     expect(isEscapingDocsRoot('..')).toBe(true);
     expect(isEscapingDocsRoot('../..')).toBe(true);
     expect(isEscapingDocsRoot('../outside')).toBe(true);
+    // 中段 `..` 同样拦截：`docs/../x` 语义上「绕过项目根边界」且与
+    // docsRoot 必须指向子目录的契约不符（old：视为合法，现收紧）。
+    expect(isEscapingDocsRoot('docs/../x')).toBe(true);
+    expect(isEscapingDocsRoot('sub/..')).toBe(true);
+    expect(isEscapingDocsRoot('a/../../b')).toBe(true);
+    expect(isEscapingDocsRoot('C:\\elsewhere')).toBe(true);
     expect(isEscapingDocsRoot('docs')).toBe(false);
     expect(isEscapingDocsRoot('.')).toBe(false);
-    expect(isEscapingDocsRoot('docs/../x')).toBe(false);
+    expect(isEscapingDocsRoot('docs/zh')).toBe(false);
   });
 
   it('add 拒绝相对 root（相对路径语义取决于进程 cwd）', async () => {
