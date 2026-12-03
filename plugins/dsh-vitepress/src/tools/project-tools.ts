@@ -37,6 +37,7 @@ import {
   type VitePressProject,
   type WorkspaceProjectsGroup,
 } from '../store.ts';
+import { json } from './json.ts';
 
 /** 工具名常量（契约测试与文档引用同一份）。 */
 export const PROJECT_ADD_TOOL = 'vitepress_project_add';
@@ -93,14 +94,6 @@ export interface ProjectToolDeps {
  * 本地声明而非 import 宿主类型：json 根 schema 的 `execute` 返回类型由
  * 这个结构决定，插件不该为一个纯类型别名把 dsh-util-values 拉进依赖。
  */
-type JsonLike =
-  string | number | boolean | null | JsonLike[] | { [key: string]: JsonLike };
-
-/** 深度 JSON 化：json 根 schema 的返回值必须是可无损序列化的普通对象。 */
-function json<T>(value: T): JsonLike {
-  return JSON.parse(JSON.stringify(value)) as JsonLike;
-}
-
 /**
  * 工具错误：带稳定 code。
  *
