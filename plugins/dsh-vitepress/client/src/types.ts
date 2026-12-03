@@ -137,6 +137,16 @@ export interface PanelKnowledge {
   indexedCount: number | null;
 }
 
+/** 会话结束自动更新配置 + 待办。 */
+export interface PanelAutoUpdate {
+  /** 总开关；默认 false。 */
+  enabled: boolean;
+  /** 用户是否已确认过执行策略；未确认时首次触发会先问一次。 */
+  confirmed?: boolean;
+  /** 因没有活体 agent 而没能执行、留给手动命令接手的待办。 */
+  pending: { at: string; files: string[] } | null;
+}
+
 /** 工作区面板状态。 */
 export interface PanelState {
   workspaceId: string;
@@ -144,6 +154,7 @@ export interface PanelState {
   defaultTheme: string;
   i18n: { enabled: boolean };
   knowledge: PanelKnowledge;
+  autoUpdate: PanelAutoUpdate;
   projects: PanelProject[];
 }
 
@@ -176,6 +187,13 @@ export interface PanelSettingsPatch {
     exportEnabled?: boolean;
     tokenBudget?: number;
   };
+  /**
+   * 只能改 `enabled`。
+   *
+   * `confirmed` / `pending` 归插件自己管（确认走会话内问答、待办由钩子写），
+   * 面板插手会破坏「谁确认过」这件事的可信度，所以宿主侧也只放行 `enabled`。
+   */
+  autoUpdate?: { enabled?: boolean };
 }
 
 /** serve 接口（start/stop/status）的统一返回体。 */

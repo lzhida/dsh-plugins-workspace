@@ -62,6 +62,13 @@ export const DICT_EN = {
   'knowledge.statusOff': 'Disabled',
   'knowledge.statusNoIndex': 'Enabled · no index yet',
   'knowledge.statusIndexed': 'Enabled · indexed entries:',
+  'autoUpdate.title': 'Auto-update docs',
+  'autoUpdate.enabled': 'Update docs when a session ends',
+  'autoUpdate.hint':
+    'Off by default. The first run asks once; the answer is remembered per workspace.',
+  'autoUpdate.pending': 'A doc update is queued:',
+  'autoUpdate.pendingHint':
+    'The session had already ended, so run `/vitepress-update-docs` to pick it up.',
 
   'error.timeout': 'The host did not answer in time.',
   'error.unavailable': 'The host plugin is not reachable.',
@@ -122,6 +129,12 @@ export const DICT_ZH = {
   'knowledge.statusOff': '已关闭',
   'knowledge.statusNoIndex': '已开启 · 未建立索引',
   'knowledge.statusIndexed': '已开启 · 已索引条目：',
+  'autoUpdate.title': '会话结束自动更新文档',
+  'autoUpdate.enabled': '会话结束时更新文档',
+  'autoUpdate.hint': '默认关闭。首次触发会先问一次，答复按工作区记住。',
+  'autoUpdate.pending': '有一条待更新的文档任务：',
+  'autoUpdate.pendingHint':
+    '那次会话已经结束，执行 `/vitepress-update-docs` 即可接手。',
 
   'error.timeout': '宿主长时间未响应。',
   'error.unavailable': '宿主插件不可达。',

@@ -180,6 +180,42 @@ describe('dsh-vitepress store', () => {
     expect(merged.i18n.enabled).toBe(false);
   });
 
+  it('autoUpdate 的确认结果与待办按层继承，pending:null 可显式清空', () => {
+    const pending = { at: '2026-12-03T00:00:00.000Z', files: ['docs/a.md'] };
+    const inherited = resolveSettings(
+      {},
+      { autoUpdate: { enabled: true, confirmed: true, pending } },
+    );
+
+    expect(inherited.autoUpdate).toEqual({
+      enabled: true,
+      confirmed: true,
+      pending,
+    });
+
+    // 单元里写 pending: null = 显式清空（不是「没写」），继承层的待办必须被覆盖掉。
+    const cleared = resolveSettings(
+      { autoUpdate: { pending: null } },
+      { autoUpdate: { enabled: true, confirmed: true, pending } },
+    );
+
+    expect(cleared.autoUpdate.enabled).toBe(true);
+    expect(cleared.autoUpdate.confirmed).toBe(true);
+    expect(cleared.autoUpdate.pending ?? null).toBeNull();
+  });
+
+  it('autoUpdate 的非法值被丢弃（不把字符串当真值）', () => {
+    // 脏配置经 parseSettings 过滤后才进 resolveSettings——这正是读盘的路径。
+    const parsed = parseSettings({
+      autoUpdate: { enabled: 'on', confirmed: 'yes', pending: { at: 1 } },
+    });
+    const merged = resolveSettings(parsed, {});
+
+    expect(merged.autoUpdate.enabled).toBe(false);
+    expect(merged.autoUpdate.confirmed).toBeUndefined();
+    expect(merged.autoUpdate.pending ?? null).toBeNull();
+  });
+
   it('自定义上下文按层叠加：单元字段覆盖 defaults 同名字段', () => {
     const merged = resolveSettings(
       { customContext: { notes: '单元笔记' } },

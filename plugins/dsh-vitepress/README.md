@@ -3,10 +3,11 @@
 dsh（DeepSeek Harness）的 VitePress 文档站插件：**检测项目是否为 VitePress 项目**、
 按工作区持久化文档配置、按需在线验证（默认关闭）、会话内引导创建与侧栏配置面板。
 
-> 本包当前处于系列开发中（卡 4 / 共 10 卡）。卡 1 落包骨架与检测纯函数，
+> 本包当前处于系列开发中（扩 1 完成 / 共 10 卡）。卡 1 落包骨架与检测纯函数，
 > 卡 2 落按工作区隔离的配置持久化与 3 个项目工具，卡 3 落配置面监听与
 > vitepress 进程管理，卡 4 落检测/建站工具、system-prompt 引导、命令面与
-> 侧栏配置面板，**工具数 = 6**。
+> 侧栏配置面板，扩 1 落会话结束自动更新文档（含手动命令），**工具数 = 6**
+> （扩 1 只加命令不加工具）。
 
 ## 状态与工具数口径
 
@@ -20,6 +21,7 @@ dsh（DeepSeek Harness）的 VitePress 文档站插件：**检测项目是否为
 | 卡 2 store + 项目工具  | `vitepress_project_add` / `vitepress_project_remove` / `vitepress_project_list` | 3             |
 | 卡 3 监听 + 进程       | `vitepress_serve`                                                               | 4             |
 | 卡 4 引导 + 面板       | `vitepress_detect` / `vitepress_init`                                           | 6             |
+| 扩1 自动更新文档       | —（只加命令，不加工具）                                                         | 6             |
 | 补A 构建闸门           | `vitepress_build`                                                               | 7             |
 | 扩3 知识桥接           | `vitepress_wiki_search` / `vitepress_wiki_read`                                 | **9（终态）** |
 
@@ -378,14 +380,15 @@ DOM）、无硬编码颜色（hex/rgb/hsl）、必须含 `--dsw-alias-`；产物
 （`target="_blank"`）。文案全走 `t()`（`client/src/dict.ts` 的中英双语字典），
 组件里不出现中英文字面量。
 
-## 命令面（卡 4）
+## 命令面（卡 4 + 扩 1）
 
-注册两条斜杠命令（`@deepseek-ai/dsh-commands`）：
+注册三条斜杠命令（`@deepseek-ai/dsh-commands`）：
 
-| 命令              | 作用                                         |
-| ----------------- | -------------------------------------------- |
-| `vitepress-theme` | 改主题风格（先 `ask_user_question` 确认）    |
-| `vitepress-i18n`  | 切换多语言（破坏性变更，先确认，拒绝即中止） |
+| 命令                    | 作用                                         |
+| ----------------------- | -------------------------------------------- |
+| `vitepress-theme`       | 改主题风格（先 `ask_user_question` 确认）    |
+| `vitepress-i18n`        | 切换多语言（破坏性变更，先确认，拒绝即中止） |
+| `vitepress-update-docs` | 基于本轮改动手动更新文档（无需确认，见下）   |
 
 **命令自己完成确认与执行**：宿主命令语义是「对接收方 agent 执行，**不把命令送进
 模型**」，返回值直接进 UI——模型看不到命令结果。因此「问用户」不能指望 agent
@@ -393,12 +396,13 @@ DOM）、无硬编码颜色（hex/rgb/hsl）、必须含 `--dsw-alias-`；产物
 的同一服务，出厂 `ask_user_question` 工具只是它的 model-facing 包装）弹确认卡，
 拿到选择后**在命令内完成确定性改造**：
 
-| 命令              | 确认后做什么                                                                                                           |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `vitepress-theme` | 写 `.vitepress/theme/index.ts` 主题入口（VitePress v1 的 config **没有** `theme` 键）+ 同步工作区单元的 `defaultTheme` |
-| `vitepress-i18n`  | 主语言文件**留根**（`locales.root` = 默认语言）、建次语言目录与 `index.md` 占位、写 `locales`、置 `i18n.enabled`       |
+| 命令                    | 确认后做什么                                                                                                           |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `vitepress-theme`       | 写 `.vitepress/theme/index.ts` 主题入口（VitePress v1 的 config **没有** `theme` 键）+ 同步工作区单元的 `defaultTheme` |
+| `vitepress-i18n`        | 主语言文件**留根**（`locales.root` = 默认语言）、建次语言目录与 `index.md` 占位、写 `locales`、置 `i18n.enabled`       |
+| `vitepress-update-docs` | 收集本轮 `git status --porcelain` 改动 → 组装更新提示词 → 起子代理改写文档（**不需要**确认：它只改文档，不改代码）     |
 
-**命令数 = 2**（`vitepress-theme` / `vitepress-i18n`），独立登记、不计入
+**命令数 = 3**（`vitepress-theme` / `vitepress-i18n` / `vitepress-update-docs`），独立登记、不计入
 `TOOL_COUNT`。
 
 **取消与「无交互面」都不算同意**：用户拒绝、题目被跳过、或宿主没有问答服务时，
@@ -407,6 +411,45 @@ DOM）、无硬编码颜色（hex/rgb/hsl）、必须含 `--dsw-alias-`；产物
 `userQuestions` 服务不违反这条约束。
 
 命令数**独立登记**，不计入 `TOOL_COUNT`（工具数只数 `vitepress_*` 工具）。
+
+## 会话结束自动更新（扩 1）
+
+工作区单元新增 `autoUpdate { enabled, confirmed?, pending? }`，**默认关闭**（面板
+「会话结束自动更新文档」开关）。打开后监听宿主 `session/disposed`，满足三个条件
+才动手：
+
+1. 该工作区 `autoUpdate.enabled === true`；
+2. 工作区里**至少有一个**已登记项目（没有登记就无从知道该更新哪个站）；
+3. 本轮会话在 `session.header.cwd` 下确实有实质改动（`git status --porcelain=v1
+-uall` 非空）。
+
+### 首次触发先问一次，答复按工作区记住
+
+首次真正要执行前弹一次确认卡（`ctx.userQuestions.ask()`，与出厂
+`ask_user_question` 同一服务），选择持久化到 `autoUpdate.confirmed`。
+**取消、跳过、以及「宿主没有问答服务」都不算同意**——后两种情况只告警、不写
+`confirmed`、不执行，下次仍会再问一次。
+
+### 没有活体 agent 时降级为待办
+
+`session/disposed` 触发时那个会话的 agent 已经死了。而起子代理在宿主里要求
+`parent: Agent` **必填**（宿主用它推子会话的工作区与委派深度），所以自动路径
+常常拿不到父 agent。执行体因此是**降级链**：
+
+| 条件                        | 行为                                                |
+| --------------------------- | --------------------------------------------------- |
+| 有活体父 agent + 子代理服务 | `ctx.subagents.start` 起子代理执行更新              |
+| 二者缺一                    | 写 `autoUpdate.pending { at, files }`，面板显示待办 |
+
+待办由手动命令 `vitepress-update-docs` 接手——手动路径拿得到活体
+`invocation.agent`，因此正常情况下能直接起子代理。**手动命令不受 `enabled`
+限制**（手动是用户的显式意愿），成功后清掉 `pending`。
+
+其它约束：单会话不重入（`seenSessions`）；同一工作区 60s 内不重复尝试
+（`AUTO_UPDATE_MIN_INTERVAL_MS`，**记账在「确有实质变更」之后**，否则先结束的
+子代理会话会白烧窗口、静默吞掉主会话的更新）；`subagents` 与 `workspaces` 一样
+按取值函数现取（两者都是 async provider）；失败由共用的 `deliverWithRetry`
+重试一次，仍失败才告警并转 `pending`——**不跨工作区兜底**（只处理 `cwd` 命中的那个工作区）。
 
 ## 开发
 

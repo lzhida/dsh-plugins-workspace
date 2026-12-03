@@ -284,6 +284,10 @@ export function VitePressPanel({
 
   const settingsBusy = busy['settings'] === true;
   const controlsDisabled = state === null || settingsBusy;
+  // 前后端版本偏斜时载荷可能没有 autoUpdate 字段：缺字段按「未开启、无待办」处理，
+  // 否则整块面板会因 TypeError 白屏。
+  const autoUpdate = state?.autoUpdate ?? null;
+  const pending = autoUpdate?.pending ?? null;
 
   return (
     <div className="vp-panel">
@@ -581,6 +585,42 @@ export function VitePressPanel({
             />
             <span className="vp-hint">{t('knowledge.tokenBudgetHint')}</span>
           </div>
+        </div>
+      </section>
+
+      <section className="vp-section">
+        <h3 className="vp-section__title">{t('autoUpdate.title')}</h3>
+        <div className="vp-card">
+          <label className="vp-toggle">
+            <input
+              type="checkbox"
+              className="vp-switch"
+              checked={autoUpdate?.enabled === true}
+              disabled={controlsDisabled}
+              onChange={() => {
+                if (state !== null) {
+                  saveSettings({
+                    autoUpdate: { enabled: autoUpdate?.enabled !== true },
+                  });
+                }
+              }}
+            />
+            <span className="vp-toggle__body">
+              <span className="vp-label">{t('autoUpdate.enabled')}</span>
+              <span className="vp-hint">{t('autoUpdate.hint')}</span>
+            </span>
+          </label>
+          {pending !== null ? (
+            <div className="vp-field">
+              <span className="vp-field__label">{t('autoUpdate.pending')}</span>
+              <span className="vp-hint">
+                {pending.files.length === 0
+                  ? pending.at
+                  : `${pending.at} · ${pending.files.join(', ')}`}
+              </span>
+              <span className="vp-hint">{t('autoUpdate.pendingHint')}</span>
+            </div>
+          ) : null}
         </div>
       </section>
     </div>

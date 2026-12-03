@@ -1,9 +1,10 @@
 /**
- * 命令面测试（卡 4）。
+ * 命令面测试（卡 4 + 扩 1）。
  *
- * 覆盖：注册面（两条命令 / 软取失败 / 半注册回滚）、主题命令（显式参数 /
+ * 覆盖：注册面（三条命令 / 软取失败 / 半注册回滚）、主题命令（显式参数 /
  * 弹卡确认 / 拒绝中止 / 无交互面中止 / 无项目报错）、多语言命令（确认后主
  * 语言留根 + 次语言目录 + 写 locales / 拒绝中止 / 已有 locales 不覆盖）。
+ * 手动更新命令的用例在 `update-command.test.ts`。
  */
 import {
   mkdtemp,
@@ -25,6 +26,7 @@ import {
   COMMAND_I18N,
   COMMAND_NAMES,
   COMMAND_THEME,
+  COMMAND_UPDATE_DOCS,
   registerCommands,
 } from './index.ts';
 
@@ -113,7 +115,7 @@ function registerHandlers(services: Parameters<typeof stubCtx>[0]): {
 
 describe('dsh-vitepress', () => {
   describe('registerCommands', () => {
-    it('注册两条命令：主题风格与多语言切换', () => {
+    it('注册三条命令：主题风格、多语言切换与手动更新', () => {
       const registered: Array<{ name: string }> = [];
       const warn = vi.fn();
       const disposers = registerCommands(
@@ -125,7 +127,7 @@ describe('dsh-vitepress', () => {
         }),
         warn,
       );
-      expect(disposers).toHaveLength(2);
+      expect(disposers).toHaveLength(3);
       expect(registered.map((item) => item.name)).toEqual([...COMMAND_NAMES]);
       expect(warn).not.toHaveBeenCalled();
     });
@@ -135,7 +137,11 @@ describe('dsh-vitepress', () => {
         expect(name.startsWith('/')).toBe(false);
         expect(name).toBe(name.toLowerCase());
       }
-      expect(COMMAND_NAMES).toEqual([COMMAND_THEME, COMMAND_I18N]);
+      expect(COMMAND_NAMES).toEqual([
+        COMMAND_THEME,
+        COMMAND_I18N,
+        COMMAND_UPDATE_DOCS,
+      ]);
     });
 
     it('commands 服务不可用时告警并返回空数组', () => {

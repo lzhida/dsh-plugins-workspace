@@ -19,7 +19,8 @@
  *   卡5 再补 docs/plugins/dsh-vitepress/index.md 这第五处。
  *
  * 命令数独立登记：卡4 注册 2 条面向人的斜杠命令（vitepress-theme /
- * vitepress-i18n），**不计入 TOOL_COUNT**。
+ * vitepress-i18n），**不计入 TOOL_COUNT**；扩 1 追加第 3 条
+ * `vitepress-update-docs`（手动更新，与自动钩子共用管线）。
  *
  * 面板数据通道：host 半区经 `webServer.register` 暴露 4 条路由
  * （workspaces / state / settings / serve），client 半区经同源 fetch 消费。
@@ -40,12 +41,22 @@ import type { Context } from '@deepseek-ai/cordis';
 import {
   createProjectTools,
   PROJECT_TOOL_NAMES,
+  type WorkspaceFace,
 } from './tools/project-tools.ts';
 import { createServeTool, SERVE_TOOL } from './tools/serve-tool.ts';
 import { createDetectTool, DETECT_TOOL } from './tools/detect-tool.ts';
 import { createInitTool, INIT_TOOL } from './tools/init-tool.ts';
 import { registerGuideSection } from './prompt/section.ts';
 import { registerCommands } from './commands/index.ts';
+import { askUser, getUserQuestions } from './commands/ask.ts';
+import { createNodeGitRunner } from './autoupdate/changes.ts';
+import { createUpdateDelivery } from './autoupdate/delivery.ts';
+import type { SubagentFace } from './autoupdate/delivery.ts';
+import {
+  createAutoUpdateHook,
+  type AskFn,
+  type DisposedSessionFace,
+} from './autoupdate/hook.ts';
 import { registerPanelRoutes } from './host/panel-routes.ts';
 import { createServeManager } from './process.ts';
 import {
@@ -105,8 +116,42 @@ export {
   COMMAND_I18N,
   COMMAND_NAMES,
   COMMAND_THEME,
+  COMMAND_UPDATE_DOCS,
   registerCommands,
 } from './commands/index.ts';
+export { UPDATE_DOCS_COMMAND } from './commands/update-command.ts';
+export {
+  AUTO_UPDATE_ALLOW_OPTION,
+  AUTO_UPDATE_CONFIRM_ID,
+  AUTO_UPDATE_CONFIRM_QUESTION,
+  AUTO_UPDATE_DENY_OPTION,
+  AUTO_UPDATE_MIN_INTERVAL_MS,
+  createAutoUpdateHook,
+} from './autoupdate/hook.ts';
+export type {
+  AskResult,
+  AutoUpdateHook,
+  AutoUpdateHookDeps,
+  DisposedSessionFace,
+} from './autoupdate/hook.ts';
+export {
+  createNodeGitRunner,
+  collectSessionChanges,
+  GIT_STATUS_ARGS,
+  parsePorcelainStatus,
+} from './autoupdate/changes.ts';
+export type {
+  GitCommandResult,
+  GitRunner,
+  SessionChangeSet,
+} from './autoupdate/changes.ts';
+export { createUpdateDelivery } from './autoupdate/delivery.ts';
+export type {
+  DeliveryOutcome,
+  DeliveryRequest,
+  SubagentFace,
+} from './autoupdate/delivery.ts';
+export { buildUpdatePrompt } from './autoupdate/prompt.ts';
 export {
   PANEL_ROUTE_PREFIX,
   PANEL_SERVE_ROUTE,
@@ -226,13 +271,15 @@ async function collectWatchTargets(
 /**
  * 插件装配。
  *
- * 六类副作用分别登记：
+ * 七类副作用分别登记：
  *  1. 六个工具注册（含 serve / detect / init）；
  *  2. 引导 section 的清理；
  *  3. 斜杠命令的清理；
  *  4. 面板数据路由的清理（惰性注入子 fiber 内登记，webServer 缺席时不产生）；
  *  5. 进程管理器的清理（卸载时 await 整树 kill）；
- *  6. 配置面监听器的清理（仅 enabled 的工作区才真正启动监听）。
+ *  6. 会话结束自动更新钩子的清理（扩 1；`autoUpdate.enabled` 缺省 false，
+ *     钩子装上了也零动作）；
+ *  7. 配置面监听器的清理（仅 enabled 的工作区才真正启动监听）。
  *
  * @param ctx cordis 上下文（tools 已就绪）。
  */
@@ -305,6 +352,58 @@ export function apply(ctx: Context): void {
     });
   });
 
+  // 会话结束自动更新（扩 1）。默认**关**：`autoUpdate.enabled` 缺省 false，
+  // 钩子读到配置即返回，因此**零子进程**、也不碰 git。
+  // 唯一常驻的代价是一个 `session/disposed` 监听器——它是这个能力的入口本身，
+  // 插件加载后不注册它就无从触发；监听器内部只做「读配置 → 判断 → 返回」。
+  //
+  // 事件名 `session/disposed` 由 `@deepseek-ai/dsh-session` 声明、经 cordis
+  // 的 `Events` 声明合并注入 `ctx.on` 的类型。本插件**不**把该包写进
+  // devDependencies——为一个类型导入改 lockfile 不值得（仓库纪律：lock 文件
+  // 不经明确授权不动），因此这里按结构面调用：签名见
+  // `packages/core/session/src/index.ts:60`
+  // `'session/disposed'(this: Scoped<Session>, session: Session): void`，
+  // 我们只取 `id` 与 `header.cwd` 这两个字段。代价是宿主改签名时不会在
+  // typecheck 阶段报错，改由钩子内的显式字段检查兜底（缺 id/cwd 直接返回）。
+  ctx.effect(() => {
+    const hook = createAutoUpdateHook({
+      configDir: configDir(),
+      workspaces: () => resolveWorkspaceFace(ctx),
+      git: createNodeGitRunner(),
+      deliver: createUpdateDelivery({
+        // 取值函数而非对象：`subagents` 是 async provider，apply 期可能还没就绪。
+        subagents: () => resolveSubagents(ctx),
+        warn,
+      }),
+      // 自动钩子**不传 agent**：`session/disposed` 时刻原会话的 agent 已死，
+      // 传它必撞 `CALLER_NOT_LIVE`；不传走全局 waterfall，用户能看到与工具
+      // 弹卡一致的确认界面。
+      ask: createAskFn(ctx),
+      warn,
+    });
+    const onEvent = (
+      ctx as unknown as {
+        on(
+          name: string,
+          listener: (session: DisposedSessionFace) => void,
+        ): () => void;
+      }
+    ).on.bind(ctx);
+    const dispose = onEvent('session/disposed', (session) => {
+      // 事件监听器必须自己吞掉异常：宿主只做 contain + log，抛出会让
+      // 一次文档更新失败污染会话收尾日志。
+      void hook.handleSessionDisposed(session).catch((error: unknown) => {
+        warn(
+          `自动更新钩子异常：${error instanceof Error ? error.message : String(error)}`,
+        );
+      });
+    });
+    console.log(`[${name}] auto-update hook armed (enabled=false by default)`);
+    return () => {
+      dispose();
+    };
+  });
+
   // 子进程清理：卸载时 await 整树 kill 完成再返回，不留孤儿 vitepress。
   ctx.effect(() => {
     return async () => {
@@ -351,6 +450,72 @@ export function apply(ctx: Context): void {
       await watcher.stop();
     };
   });
+}
+
+/**
+ * 软取工作区注册表（**每次调用重新取**）。
+ *
+ * `workspaceRegistry` 是 async provider：`apply` 期取值会拿到 undefined 并永久
+ * 留住它。自动更新钩子在每次 `session/disposed` 时调用本函数。
+ *
+ * @param ctx cordis 上下文。
+ * @returns 工作区注册表面；不可用时 undefined。
+ */
+function resolveWorkspaceFace(ctx: Context): WorkspaceFace | undefined {
+  const service = (ctx as { get?: (key: string) => unknown }).get?.(
+    'workspaceRegistry',
+  );
+  if (
+    service === undefined ||
+    typeof (service as WorkspaceFace).resolveByPath !== 'function'
+  ) {
+    return undefined;
+  }
+  return service as WorkspaceFace;
+}
+
+/**
+ * 软取子代理运行时面。
+ *
+ * `ctx.subagents` 只在手动命令路径上真被用到（自动钩子拿不到活体父 agent），
+ * 但执行体构造时需要它，故仍按软取给出——缺了就是「没有子代理服务」，
+ * 投递降级为待办标记，不是错误。
+ *
+ * @param ctx cordis 上下文。
+ * @returns 子代理面；不可用时 undefined。
+ */
+function resolveSubagents(ctx: Context): SubagentFace | undefined {
+  const service = (ctx as { get?: (key: string) => unknown }).get?.(
+    'subagents',
+  );
+  if (
+    service === undefined ||
+    typeof (service as SubagentFace).start !== 'function'
+  ) {
+    return undefined;
+  }
+  return service as SubagentFace;
+}
+
+/**
+ * 把宿主的 `userQuestions` 适配成钩子要的 `AskFn`。
+ *
+ * 钩子不直接依赖 cordis Context，单测才好塞假问答；这层适配放这里，
+ * 顺手把「服务缺席」与「用户取消」都归一成不算同意。
+ *
+ * @param ctx cordis 上下文。
+ * @returns 确认问答回调。
+ */
+function createAskFn(ctx: Context): AskFn {
+  return async (request) => {
+    if (getUserQuestions(ctx) === undefined) {
+      return {
+        kind: 'unavailable',
+        reason: '宿主没有提供 userQuestions 服务（无前台交互面）。',
+      };
+    }
+    return askUser(ctx, request.id, request.question, request.options);
+  };
 }
 
 /**

@@ -121,11 +121,33 @@ export interface KnowledgeConfig {
  * 各字段均可缺省——缺省即「继承下一层」，因此落盘文档类型是它的
  * `Partial`（见 {@link WorkspaceSettingsDocument}）。
  */
+export interface AutoUpdatePending {
+  /** 记录时刻（ISO-8601）。 */
+  at: string;
+  /** 触发本轮更新的变更文件清单（相对工作区根）。 */
+  files: string[];
+}
+
+/**
+ * 会话结束后自动更新（扩 1）。
+ *
+ * `enabled` 是**自动钩子**的总闸，默认关；手动命令不受它限制（用户显式意愿）。
+ * `confirmed` 记录「首次自动触发前的确认」是否已经问过并得到答复——
+ * 未确认前不得静默执行，确认后不再重复打扰。
+ * `pending` 是降级落点：`session/disposed` 时刻原会话的 agent 已经死亡，
+ * 无法挂子代理，于是把「该更新什么」记在单元里，由面板与手动命令接手。
+ */
+export interface AutoUpdateConfig {
+  enabled: boolean;
+  confirmed?: boolean;
+  pending?: AutoUpdatePending | null;
+}
+
 export interface WorkspaceSettings {
   /** 配置面监听总闸（卡 3 消费）。 */
   enabled: boolean;
   /** 会话结束后自动更新（扩 1 消费）。 */
-  autoUpdate: { enabled: boolean };
+  autoUpdate: AutoUpdateConfig;
   /** 知识桥接（扩 3 消费）。 */
   knowledge: KnowledgeConfig;
   /** 默认主题（卡 4 消费）。 */
@@ -144,7 +166,11 @@ export interface WorkspaceSettings {
  */
 export interface WorkspaceSettingsDocument {
   enabled?: boolean;
-  autoUpdate?: { enabled?: boolean };
+  autoUpdate?: {
+    enabled?: boolean;
+    confirmed?: boolean;
+    pending?: AutoUpdatePending | null;
+  };
   knowledge?: Partial<KnowledgeConfig>;
   defaultTheme?: string;
   i18n?: { enabled?: boolean };
@@ -196,7 +222,7 @@ export interface WorkspaceProjectsGroup {
 export function codeDefaults(): WorkspaceSettings {
   return {
     enabled: false,
-    autoUpdate: { enabled: false },
+    autoUpdate: { enabled: false, confirmed: undefined, pending: null },
     knowledge: {
       enabled: false,
       exportEnabled: false,
@@ -399,14 +425,42 @@ function parseKnowledge(raw: unknown): Partial<KnowledgeConfig> {
   };
 }
 
+/** 解析待办记录；`null` 表示显式清空，缺省表示继承。 */
+function parseAutoUpdatePending(
+  raw: unknown,
+): AutoUpdatePending | null | undefined {
+  if (raw === null) return null;
+  if (!isRecord(raw)) return undefined;
+  const at = asString(raw.at);
+  if (at === undefined) return undefined;
+  const files = Array.isArray(raw.files)
+    ? raw.files.filter((item): item is string => typeof item === 'string')
+    : [];
+  return { at, files };
+}
+
+/** 解析自动更新配置（只取已知字段，非法值丢弃以便继承）。 */
+function parseAutoUpdate(
+  raw: unknown,
+): WorkspaceSettingsDocument['autoUpdate'] {
+  if (!isRecord(raw)) return undefined;
+  const enabled = asBoolean(raw.enabled);
+  const confirmed = asBoolean(raw.confirmed);
+  const pending = parseAutoUpdatePending(raw.pending);
+  const parsed: NonNullable<WorkspaceSettingsDocument['autoUpdate']> = {
+    ...(enabled === undefined ? {} : { enabled }),
+    ...(confirmed === undefined ? {} : { confirmed }),
+    ...(pending === undefined ? {} : { pending }),
+  };
+  return Object.keys(parsed).length === 0 ? undefined : parsed;
+}
+
 /** 解析设置面（只取已知字段；缺省字段保持缺省以便继承）。 */
 export function parseSettings(raw: unknown): WorkspaceSettingsDocument {
   if (!isRecord(raw)) return {};
   const enabled = asBoolean(raw.enabled);
   const defaultTheme = asString(raw.defaultTheme);
-  const autoUpdate = isRecord(raw.autoUpdate)
-    ? { enabled: asBoolean(raw.autoUpdate.enabled) }
-    : undefined;
+  const autoUpdate = parseAutoUpdate(raw.autoUpdate);
   const i18n = isRecord(raw.i18n)
     ? { enabled: asBoolean(raw.i18n.enabled) }
     : undefined;
@@ -416,11 +470,7 @@ export function parseSettings(raw: unknown): WorkspaceSettingsDocument {
   return {
     ...(enabled === undefined ? {} : { enabled }),
     ...(defaultTheme === undefined ? {} : { defaultTheme }),
-    ...(autoUpdate === undefined
-      ? {}
-      : autoUpdate.enabled === undefined
-        ? {}
-        : { autoUpdate: { enabled: autoUpdate.enabled } }),
+    ...(autoUpdate === undefined ? {} : { autoUpdate }),
     ...(i18n === undefined
       ? {}
       : i18n.enabled === undefined
@@ -482,6 +532,14 @@ export function resolveSettings(
         unit.autoUpdate?.enabled ??
         defaults.autoUpdate?.enabled ??
         base.autoUpdate.enabled,
+      confirmed:
+        unit.autoUpdate?.confirmed ??
+        defaults.autoUpdate?.confirmed ??
+        base.autoUpdate.confirmed,
+      pending:
+        unit.autoUpdate?.pending === undefined
+          ? (defaults.autoUpdate?.pending ?? base.autoUpdate.pending)
+          : unit.autoUpdate.pending,
     },
     knowledge: {
       enabled:

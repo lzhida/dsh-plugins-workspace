@@ -85,10 +85,11 @@ factory})` 闭包；react 家族全部 external；手写 CSS 经 `__PANEL_CSS__`
 `probed` / `askedCreate` / `projects`；`knowledge.*` 的唯一写入口是面板，
 扩 3 只读。
 
-## 命令面登记（卡 4）
+## 命令面登记（卡 4 + 扩 1）
 
-两条斜杠命令经 `@deepseek-ai/dsh-commands` 的 `ctx.commands.register` 注册：
-`vitepress-theme`（改主题风格）与 `vitepress-i18n`（切多语言）。
+三条斜杠命令经 `@deepseek-ai/dsh-commands` 的 `ctx.commands.register` 注册：
+`vitepress-theme`（改主题风格）、`vitepress-i18n`（切多语言）、
+`vitepress-update-docs`（基于本轮改动手动更新文档）。
 
 宿主命令语义是「对接收方 agent 执行，**不把命令送进模型**」，返回值直接进 UI——
 模型看不到命令结果，因此「问用户」不能指望 agent 接手：插件直接调
@@ -103,8 +104,40 @@ factory})` 闭包；react 家族全部 external；手写 CSS 经 `__PANEL_CSS__`
 `@deepseek-ai/dsh-tool-ask-user` 已提供）；直接用 `userQuestions` 服务不违反
 这条约束。
 
-**命令数 = 2**，独立登记、不计入 `TOOL_COUNT`：`TOOL_COUNT` 只数 `vitepress_*`
+**命令数 = 3**，独立登记、不计入 `TOOL_COUNT`：`TOOL_COUNT` 只数 `vitepress_*`
 工具（当前 6，终态 9），命令是另一类注册面。
+
+`vitepress-update-docs` 与自动钩子（下节）共用同一条投递管线，但语义不同：
+它**不需要确认**（只改文档、不改代码），也**不受 `autoUpdate.enabled` 限制**
+（手动是用户的显式意愿），且拿得到活体 `invocation.agent`，因此正常路径是直接
+起子代理，而不是像自动路径那样常常只能落 `pending`。
+
+## 会话结束自动更新（扩 1）
+
+`ctx.on('session/disposed', …)` → 过滤三连（`autoUpdate.enabled === true` +
+`projects.length > 0` + `git status --porcelain=v1 -uall` 非空）→ 首次确认 →
+投递。三个约束值得单独记：
+
+1. **`workspaces` 是取值函数而非对象**。`workspaceRegistry` 是 async provider，
+   `apply` 期捕获会永久留住 `undefined`（`ctx.get` 是 strict 的，provider fiber
+   未 ACTIVE 时看不见），所以 `AutoUpdateHookDeps.workspaces: () => WorkspaceFace | undefined`
+   每次调用现取。
+2. **执行体是降级链**。`ctx.subagents.start` 的 `parent: Agent` 在宿主里**必填**
+   （用于推子会话工作区与委派深度），而 `session/disposed` 时刻 agent 已死，
+   自动路径拿不到父 agent → 降级为 `autoUpdate.pending` 待办标记，由手动命令接手。
+   顺带确认：`ctx.schedule` 服务**不存在**（`@deepseek-ai/dsh-schedule` 是会话内
+   `'session-local'` 提醒，`new_once` 在全仓 `packages/**` 零命中），不能拿它当执行体。
+   子代理面同样是**取值函数**（`() => SubagentFace | undefined`）：`subagents` 也是
+   async provider，早捕获会让手动命令永远假性降级。
+3. **重试由 `deliverWithRetry` 统一负责，`createUpdateDelivery` 不吞异常**。
+   执行体只把「压根没法执行」（无活体父 agent / 宿主无子代理服务）折成 `pending`，
+   `subagents.start` 真抛错则原样上抛；`deliverWithRetry` 重试一次，仍失败则告警并
+   转 `pending`——自动钩子与手动命令共用这一条，避免「重试」只存在于假 deliver 的
+   单测里。`confirmed` 只在「用户明确选了允许」时写——`declined` / `unavailable`
+   （宿主没有问答服务）都不写，下次仍会再问。
+   `AUTO_UPDATE_MIN_INTERVAL_MS = 60_000` 按工作区节流，**且节流记账在「有实质变更」
+   之后**（先记账会让先结束的子代理会话白烧窗口、静默吞掉主会话的更新），
+   `seenSessions` 防单会话重入。
 
 ## 配置单元布局
 

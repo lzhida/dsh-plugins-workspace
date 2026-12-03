@@ -244,6 +244,22 @@ describe('面板设置补丁解析', () => {
     });
   });
 
+  it('autoUpdate 只放行 enabled，confirmed/pending 归插件自己管', () => {
+    expect(parseSettingsPatch({ autoUpdate: { enabled: true } })).toEqual({
+      autoUpdate: { enabled: true },
+    });
+    // 确认结果与待办标记是插件内部状态，面板传进来必须被拒（而不是静默接受）。
+    expect(() =>
+      parseSettingsPatch({ autoUpdate: { confirmed: true } }),
+    ).toThrow(/unknown autoUpdate key: confirmed/);
+    expect(() => parseSettingsPatch({ autoUpdate: { pending: null } })).toThrow(
+      /unknown autoUpdate key: pending/,
+    );
+    expect(() =>
+      parseSettingsPatch({ autoUpdate: { enabled: 'yes' } }),
+    ).toThrow(/autoUpdate.enabled must be a boolean/);
+  });
+
   it('非对象载荷报错', () => {
     expect(() => parseSettingsPatch([1])).toThrow(/must be an object/);
   });
@@ -311,6 +327,26 @@ describe('面板状态合并', () => {
 
     expect(state.knowledge.indexedCount).toBeNull();
     expect(state.knowledge.tokenBudget).toBe(1200);
+  });
+
+  it('自动更新状态带出开关、确认结果与待办', () => {
+    const pending = { at: '2026-12-03T01:02:03.000Z', files: ['docs/a.md'] };
+    const state = toPanelState(
+      'ws-1',
+      fakeUnit({ autoUpdate: { enabled: true, confirmed: false, pending } }),
+      [],
+    );
+
+    expect(state.autoUpdate).toEqual({
+      enabled: true,
+      confirmed: false,
+      pending,
+    });
+
+    // 缺省单元：默认关、无确认、无待办——面板据此渲染成「关闭」。
+    const defaults = toPanelState('ws-1', fakeUnit(), []);
+    expect(defaults.autoUpdate.enabled).toBe(false);
+    expect(defaults.autoUpdate.pending).toBeNull();
   });
 });
 

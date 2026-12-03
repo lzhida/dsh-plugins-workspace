@@ -40,6 +40,8 @@ interface StubCtx {
   disposers: Array<() => void>;
   /** 服务表（可后补，模拟服务晚就绪）。 */
   services: Record<string, unknown>;
+  /** 事件监听登记表（扩 1 的 `session/disposed` 接在这上面）。 */
+  listeners: Map<string, Array<(payload: unknown) => void>>;
   /** 触发待定的惰性注入回调（模拟 webServer 晚于插件就绪）。 */
   flushInject(): void;
 }
@@ -55,6 +57,7 @@ interface StubCtx {
 function stubCtx(services: Record<string, unknown> = {}): StubCtx {
   const tools: RegisteredTool[] = [];
   const disposers: Array<() => void> = [];
+  const listeners = new Map<string, Array<(payload: unknown) => void>>();
   const serviceTable: Record<string, unknown> = { ...services };
   let pending: (() => void) | undefined;
   const runEffect = (fn: () => (() => void) | void): void => {
@@ -71,6 +74,18 @@ function stubCtx(services: Record<string, unknown> = {}): StubCtx {
     },
     // 软服务按 key 返回：缺省 undefined（模拟服务未就绪）。
     get: (key: string) => serviceTable[key],
+    // 事件面：只记录监听器，由测试显式 emit（宿主侧是 cordis 的 `ctx.on`）。
+    on: (event: string, listener: (payload: unknown) => void) => {
+      const bucket = listeners.get(event) ?? [];
+      bucket.push(listener);
+      listeners.set(event, bucket);
+      return () => {
+        const current = listeners.get(event);
+        if (current === undefined) return;
+        const index = current.indexOf(listener);
+        if (index >= 0) current.splice(index, 1);
+      };
+    },
     inject: (deps: string[], callback: (sub: Context) => void) => {
       const fire = (): void => {
         const sub = {
@@ -94,6 +109,7 @@ function stubCtx(services: Record<string, unknown> = {}): StubCtx {
     tools,
     disposers,
     services: serviceTable,
+    listeners,
     flushInject: () => {
       pending?.();
       pending = undefined;
@@ -202,7 +218,7 @@ describe('dsh-vitepress', () => {
     ]);
   });
 
-  it('命令数独立登记：两条斜杠命令不计入 TOOL_COUNT', () => {
+  it('命令数独立登记：三条斜杠命令不计入 TOOL_COUNT（扩 1 追加手动更新）', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     const registered: string[] = [];
     const { ctx } = stubCtx({
@@ -217,9 +233,13 @@ describe('dsh-vitepress', () => {
     apply(ctx);
 
     // 命令是独立注册面：TOOL_COUNT 只数 vitepress_* 工具，命令单列。
-    expect(COMMAND_NAMES).toEqual(['vitepress-theme', 'vitepress-i18n']);
+    expect(COMMAND_NAMES).toEqual([
+      'vitepress-theme',
+      'vitepress-i18n',
+      'vitepress-update-docs',
+    ]);
     expect(registered).toEqual([...COMMAND_NAMES]);
-    expect(COMMAND_NAMES).toHaveLength(2);
+    expect(COMMAND_NAMES).toHaveLength(3);
     expect(TOOL_COUNT).toBe(6);
   });
 
@@ -236,7 +256,7 @@ describe('dsh-vitepress', () => {
     }
   });
 
-  it('清理函数覆盖六类副作用（工具 / 引导 section / 命令 / 面板路由 / 进程 / 监听）', () => {
+  it('清理函数覆盖七类副作用（工具 / 引导 / 命令 / 面板路由 / 自动更新钩子 / 进程 / 监听）', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     const { ctx, disposers } = stubCtx({
       webServer: { register: () => () => {} },
@@ -244,8 +264,41 @@ describe('dsh-vitepress', () => {
 
     apply(ctx);
 
-    // 卡4 起有六段 effect：工具注册、引导 section、命令面、面板路由、子进程清理、配置面监听。
-    expect(disposers.length).toBe(6);
+    // 扩 1 起有七段 effect：工具注册、引导 section、命令面、面板路由、
+    // 自动更新钩子、子进程清理、配置面监听。
+    expect(disposers.length).toBe(7);
+  });
+
+  it('自动更新钩子挂上 session/disposed，且默认关闭时零动作', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    // 真实宿主一定有 workspaceRegistry；这里给一个「cwd 不属于任何工作区」的
+    // 注册表，才是默认关闭时该走的路径（而不是缺服务的兜底告警）。commands /
+    // systemPrompt 也补上——index.ts 直读 `ctx.commands` / `ctx.systemPrompt`
+    // 这两个**属性**（不是 `ctx.get`），桩里缺了它们 apply 期会各打一条
+    // 「服务不可用」的告警，掩盖本用例真正要盯的东西。
+    const { ctx, listeners } = stubCtx({
+      workspaceRegistry: {
+        resolveByPath: async () => undefined,
+        list: () => [],
+      },
+      // 命令面走 `ctx.get('commands')` 软取，所以必须进 serviceTable。
+      commands: { register: () => () => {} },
+    });
+    // 引导 section 直读 `ctx.systemPrompt` **属性**，桩里补上属性即可。
+    (ctx as unknown as Record<string, unknown>)['systemPrompt'] = {
+      section: () => () => {},
+    };
+
+    apply(ctx);
+
+    const bucket = listeners.get('session/disposed') ?? [];
+    expect(bucket).toHaveLength(1);
+
+    // 默认 autoUpdate.enabled=false：发一次事件不该产生任何告警或写入。
+    bucket[0]({ id: 'session-1', header: { cwd: process.cwd() } });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it('webServer 缺席时不登记面板路由（插件照常装载，工具面不受影响）', () => {
@@ -256,7 +309,7 @@ describe('dsh-vitepress', () => {
 
     expect(tools).toHaveLength(TOOL_COUNT);
     // 惰性注入的子 fiber 保持 PENDING：没有面板路由，也就没有它的清理函数。
-    expect(disposers.length).toBe(5);
+    expect(disposers.length).toBe(6);
   });
 
   it('webServer 可用时注册面板数据路由（四条）', () => {
@@ -279,7 +332,7 @@ describe('dsh-vitepress', () => {
       PANEL_SETTINGS_ROUTE,
       PANEL_SERVE_ROUTE,
     ]);
-    expect(disposers.length).toBe(6);
+    expect(disposers.length).toBe(7);
   });
 
   it('webServer 晚于插件就绪时补注册面板路由（惰性注入）', () => {

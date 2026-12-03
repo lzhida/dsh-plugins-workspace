@@ -31,8 +31,11 @@
  *
  * ## 字段读写各归一家（卡面「字段读写各归一家」）
  *
- * 面板**只写** `enabled` / `defaultTheme` / `i18n.enabled` / `knowledge.*`；
- * 扩 3 **只读** `knowledge.*`。本文件不碰 `probed` / `askedCreate`（那是
+ * 面板**只写** `enabled` / `defaultTheme` / `i18n.enabled` /
+ * `autoUpdate.enabled` / `knowledge.*`；扩 3 **只读** `knowledge.*`。
+ * `autoUpdate.confirmed` 与 `autoUpdate.pending` 只由扩 1 自己写
+ * （确认问答与降级待办），面板只读——避免「点了开关就等于同意自动更新」。
+ * 本文件不碰 `probed` / `askedCreate`（那是
  * `vitepress_detect` 的职责），也不碰 `projects`（那是 project 工具的职责）。
  *
  * @module dsh-vitepress/host/panel-routes
@@ -78,6 +81,8 @@ export interface PanelSettingsPatch {
   defaultTheme?: string;
   /** i18n 开关（只影响新项目 init）。 */
   i18n?: { enabled?: boolean };
+  /** 会话结束自动更新开关（扩 1；只管自动钩子，不管手动命令）。 */
+  autoUpdate?: { enabled?: boolean };
   /** 知识桥接三件套。 */
   knowledge?: Partial<KnowledgeConfig>;
 }
@@ -125,6 +130,18 @@ export interface PanelState {
   defaultTheme: string;
   /** i18n 开关。 */
   i18n: { enabled: boolean };
+  /**
+   * 会话结束自动更新（扩 1）。
+   *
+   * `pending` 是降级产物：自动钩子在会话已死、拿不到活体父 agent 时
+   * 把「该更新什么」记在这里等手动命令接手——面板必须展示它，否则
+   * 用户永远不知道有过一次被降级的更新。
+   */
+  autoUpdate: {
+    enabled: boolean;
+    confirmed?: boolean;
+    pending: { at: string; files: string[] } | null;
+  };
   /** 知识桥接配置。 */
   knowledge: PanelKnowledge;
   /** 该工作区登记的项目（跨工作区项目不会出现）。 */
@@ -212,6 +229,13 @@ export function toPanelState(
     enabled: unit.enabled,
     defaultTheme: unit.defaultTheme,
     i18n: { enabled: unit.i18n.enabled },
+    autoUpdate: {
+      enabled: unit.autoUpdate.enabled,
+      ...(unit.autoUpdate.confirmed === undefined
+        ? {}
+        : { confirmed: unit.autoUpdate.confirmed }),
+      pending: unit.autoUpdate.pending ?? null,
+    },
     knowledge: { ...unit.knowledge, indexedCount: null },
     projects: unit.projects.map((project) => toPanelProject(project, byRoot)),
   };
@@ -260,7 +284,13 @@ export function parseSettingsPatch(raw: unknown): PanelSettingsPatch {
     throw new Error('settings payload must be an object');
   }
   const record = raw as Record<string, unknown>;
-  const allowed = new Set(['enabled', 'defaultTheme', 'i18n', 'knowledge']);
+  const allowed = new Set([
+    'enabled',
+    'defaultTheme',
+    'i18n',
+    'autoUpdate',
+    'knowledge',
+  ]);
   for (const key of Object.keys(record)) {
     if (!allowed.has(key)) {
       throw new Error(`unknown settings key: ${key}`);
@@ -293,6 +323,30 @@ export function parseSettingsPatch(raw: unknown): PanelSettingsPatch {
         throw new Error('i18n.enabled must be a boolean');
       }
       patch.i18n = { enabled: i18nRecord.enabled };
+    }
+  }
+  if (record.autoUpdate !== undefined) {
+    const autoUpdate = record.autoUpdate;
+    if (
+      typeof autoUpdate !== 'object' ||
+      autoUpdate === null ||
+      Array.isArray(autoUpdate)
+    ) {
+      throw new Error('autoUpdate must be an object');
+    }
+    const autoRecord = autoUpdate as Record<string, unknown>;
+    for (const key of Object.keys(autoRecord)) {
+      // `confirmed` / `pending` 归插件自己管：面板改开关不代表用户重新确认，
+      // 也不该能伪造「已确认」或抹掉待办。
+      if (key !== 'enabled') {
+        throw new Error(`unknown autoUpdate key: ${key}`);
+      }
+    }
+    if (autoRecord.enabled !== undefined) {
+      if (typeof autoRecord.enabled !== 'boolean') {
+        throw new Error('autoUpdate.enabled must be a boolean');
+      }
+      patch.autoUpdate = { enabled: autoRecord.enabled };
     }
   }
   if (record.knowledge !== undefined) {
@@ -568,6 +622,13 @@ export function registerPanelRoutes(
                 }
                 if (patch.i18n?.enabled !== undefined) {
                   document.i18n = { enabled: patch.i18n.enabled };
+                }
+                if (patch.autoUpdate?.enabled !== undefined) {
+                  // 只改开关；`confirmed` / `pending` 原样保留。
+                  document.autoUpdate = {
+                    ...(document.autoUpdate ?? {}),
+                    enabled: patch.autoUpdate.enabled,
+                  };
                 }
                 if (patch.knowledge !== undefined) {
                   document.knowledge = {

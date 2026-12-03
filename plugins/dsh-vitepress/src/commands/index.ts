@@ -29,9 +29,20 @@
  */
 import type { Context } from '@deepseek-ai/cordis';
 
+import { createNodeGitRunner } from '../autoupdate/changes.ts';
+import {
+  createUpdateDelivery,
+  type SubagentFace,
+} from '../autoupdate/delivery.ts';
 import { runI18nCommand, type I18nCommandDeps } from './i18n-command.ts';
 import { CommandError, type CommandOutcome } from './scope.ts';
 import { runThemeCommand, type ThemeCommandDeps } from './theme-command.ts';
+import {
+  runUpdateDocsCommand,
+  UPDATE_DOCS_COMMAND,
+  UPDATE_DOCS_COMMAND_DESCRIPTION,
+  type UpdateCommandDeps,
+} from './update-command.ts';
 
 /** 「修改现有文档风格」命令名（不带斜杠）。 */
 export const COMMAND_THEME = 'vitepress-theme';
@@ -39,8 +50,15 @@ export const COMMAND_THEME = 'vitepress-theme';
 /** 「现有文档切换多语言」命令名（不带斜杠）。 */
 export const COMMAND_I18N = 'vitepress-i18n';
 
+/** 「手动更新文档」命令名（不带斜杠，扩 1）。 */
+export const COMMAND_UPDATE_DOCS = UPDATE_DOCS_COMMAND;
+
 /** 本卡注册的命令名（顺序即注册顺序）。 */
-export const COMMAND_NAMES = [COMMAND_THEME, COMMAND_I18N] as const;
+export const COMMAND_NAMES = [
+  COMMAND_THEME,
+  COMMAND_I18N,
+  COMMAND_UPDATE_DOCS,
+] as const;
 
 /** 主题命令在命令面板里的描述。 */
 export const THEME_COMMAND_DESCRIPTION =
@@ -60,7 +78,22 @@ interface CommandRuntimeFace {
 }
 
 /** 命令面依赖（测试可注入）。 */
-export interface CommandDeps extends ThemeCommandDeps, I18nCommandDeps {}
+export interface CommandDeps
+  extends ThemeCommandDeps, I18nCommandDeps, Partial<UpdateCommandDeps> {}
+
+/** 软取子代理运行时面（扩 1 的执行体需要活体父 agent 才能起子代理）。 */
+function resolveSubagents(ctx: Context): SubagentFace | undefined {
+  const service = (ctx as { get?: (key: string) => unknown }).get?.(
+    'subagents',
+  );
+  if (
+    service === undefined ||
+    typeof (service as SubagentFace).start !== 'function'
+  ) {
+    return undefined;
+  }
+  return service as SubagentFace;
+}
 
 /**
  * 把内部异常收敛成命令结果（宿主只认 success / error 两种结果）。
@@ -102,6 +135,17 @@ export function registerCommands(
     return [];
   }
   const disposers: Array<() => void> = [];
+  const updateDeps: UpdateCommandDeps = {
+    ...deps,
+    git: deps.git ?? createNodeGitRunner(),
+    deliver:
+      deps.deliver ??
+      createUpdateDelivery({
+        // 取值函数而非对象：`subagents` 是 async provider，apply 期可能还没就绪。
+        subagents: () => resolveSubagents(ctx),
+        warn,
+      }),
+  };
   try {
     disposers.push(
       commands.register({
@@ -123,6 +167,23 @@ export function registerCommands(
         handler: async (invocation: unknown): Promise<CommandOutcome> => {
           try {
             return await runI18nCommand(ctx, invocation as never, deps);
+          } catch (error) {
+            return toOutcome(error);
+          }
+        },
+      }),
+    );
+    disposers.push(
+      commands.register({
+        name: COMMAND_UPDATE_DOCS,
+        description: UPDATE_DOCS_COMMAND_DESCRIPTION,
+        handler: async (invocation: unknown): Promise<CommandOutcome> => {
+          try {
+            return await runUpdateDocsCommand(
+              ctx,
+              invocation as never,
+              updateDeps,
+            );
           } catch (error) {
             return toOutcome(error);
           }
