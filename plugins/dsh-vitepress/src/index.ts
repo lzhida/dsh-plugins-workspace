@@ -10,12 +10,11 @@
  *   - 卡1：0 个工具——只落包骨架与检测纯函数；
  *   - 卡2：3 个工具——vitepress_project_add / remove / list；
  *   - 卡3：+1（vitepress_serve）= 4 个工具；
- *   - 卡4（本卡）：+2（vitepress_detect / vitepress_init）= **6 个工具**；
- *   - 补A：+1（vitepress_build）= 7；
+ *   - 卡4：+2（vitepress_detect / vitepress_init）= 6 个工具；
+ *   - 补A：+1（vitepress_build）= **7 个工具**；
  *   - 扩3：+2（vitepress_wiki_search / vitepress_wiki_read）= **9（终态）**。
- *   TODO(补A)：本卡 TOOL_COUNT = 6，补A 落地 vitepress_build 时同步改为 7；
- *   扩3 落地两个检索工具时改为 9。四处登记（本注释、README.md、
- *   docs/bundle-architecture.md、契约测试 src/index.test.ts）必须同步，
+ *   TODO(扩3)：扩3 落地两个检索工具时 TOOL_COUNT 改为 9。四处登记（本注释、
+ *   README.md、docs/bundle-architecture.md、契约测试 src/index.test.ts）必须同步，
  *   卡5 再补 docs/plugins/dsh-vitepress/index.md 这第五处。
  *
  * 命令数独立登记：卡4 注册 2 条面向人的斜杠命令（vitepress-theme /
@@ -25,7 +24,7 @@
  * 面板数据通道：host 半区经 `webServer.register` 暴露 4 条路由
  * （workspaces / state / settings / serve），client 半区经同源 fetch 消费。
  * `webServer` 走**惰性注入**（`ctx.inject(['webServer'], …)`，不进行级
- * inject）：webServer 缺席时子 fiber 保持 PENDING，插件照常可用（六个工具 +
+ * inject）：webServer 缺席时子 fiber 保持 PENDING，插件照常可用（七个工具 +
  * 引导 + 命令都在），只是面板拿不到数据；`workspaceRegistry` 在**每次请求
  * 时**软取（它的提供方初始化是 async，apply 期取值会拿到 undefined）。
  *
@@ -46,6 +45,8 @@ import {
 import { createServeTool, SERVE_TOOL } from './tools/serve-tool.ts';
 import { createDetectTool, DETECT_TOOL } from './tools/detect-tool.ts';
 import { createInitTool, INIT_TOOL } from './tools/init-tool.ts';
+import { createBuildTool, BUILD_TOOL } from './tools/build-tool.ts';
+import { createBuildManager } from './build-process.ts';
 import { registerGuideSection } from './prompt/section.ts';
 import { registerCommands } from './commands/index.ts';
 import { askUser, getUserQuestions } from './commands/ask.ts';
@@ -207,7 +208,7 @@ export const name = 'dsh-vitepress';
  *
  * 契约测试与 README 登记同一常量，避免数字漂移。
  */
-export const TOOL_COUNT = 6;
+export const TOOL_COUNT = 7;
 
 /**
  * 依赖注入：宿主工具注册面 + system-prompt 引导面。
@@ -271,15 +272,16 @@ async function collectWatchTargets(
 /**
  * 插件装配。
  *
- * 七类副作用分别登记：
- *  1. 六个工具注册（含 serve / detect / init）；
+ * 八类副作用分别登记：
+ *  1. 七个工具注册（含 serve / detect / init / build）；
  *  2. 引导 section 的清理；
  *  3. 斜杠命令的清理；
  *  4. 面板数据路由的清理（惰性注入子 fiber 内登记，webServer 缺席时不产生）；
  *  5. 进程管理器的清理（卸载时 await 整树 kill）；
  *  6. 会话结束自动更新钩子的清理（扩 1；`autoUpdate.enabled` 缺省 false，
  *     钩子装上了也零动作）；
- *  7. 配置面监听器的清理（仅 enabled 的工作区才真正启动监听）。
+ *  7. 配置面监听器的清理（仅 enabled 的工作区才真正启动监听）；
+ *  8. 构建管理器的清理（补A；卸载时 await 终止在跑的构建进程树）。
  *
  * @param ctx cordis 上下文（tools 已就绪）。
  */
@@ -293,6 +295,8 @@ export function apply(ctx: Context): void {
 
   // 进程管理器在整个插件生命周期内共享一份（serve 工具与卸载清理都指向它）。
   const manager = createServeManager({ warn });
+  // 构建管理器同理：一次性构建的子进程登记在这里，卸载时整树 kill。
+  const buildManager = createBuildManager();
 
   ctx.effect(() => {
     const disposers = [
@@ -302,6 +306,7 @@ export function apply(ctx: Context): void {
       ctx.tools.register(createServeTool(ctx, manager, { warn })),
       ctx.tools.register(createDetectTool(ctx, { warn })),
       ctx.tools.register(createInitTool(ctx, { warn })),
+      ctx.tools.register(createBuildTool(ctx, { warn, manager: buildManager })),
     ];
     console.log(
       `[${name}] registered ${disposers.length} tools: ${[
@@ -309,10 +314,18 @@ export function apply(ctx: Context): void {
         SERVE_TOOL,
         DETECT_TOOL,
         INIT_TOOL,
+        BUILD_TOOL,
       ].join(', ')}`,
     );
     return () => {
       for (const dispose of disposers) dispose();
+    };
+  });
+
+  // 构建子进程清理：插件卸载时终止所有仍在跑的构建进程树，不留孤儿。
+  ctx.effect(() => {
+    return async () => {
+      await buildManager.stopAll();
     };
   });
 
@@ -334,10 +347,10 @@ export function apply(ctx: Context): void {
 
   // 面板数据通道（host 半区）：webServer 走**惰性注入**——`ctx.inject` 的子
   // fiber 在服务就绪时才触发回调；webServer 缺席时子 fiber 保持 PENDING，
-  // 插件其余能力（六个工具 / 引导 / 命令）照常可用，面板只是没有路由。
+  // 插件其余能力（七个工具 / 引导 / 命令）照常可用，面板只是没有路由。
   //
   // 为什么不用行级 inject：inject 是硬依赖，服务缺失会让本插件整条 fiber
-  // INACTIVE、`apply` 根本不执行（六个工具会一起消失）。
+  // INACTIVE、`apply` 根本不执行（七个工具会一起消失）。
   // 为什么不用 apply 期软取：`ctx.get` 只返回提供方 fiber 已 ACTIVE 的服务，
   // webServer 稍晚就绪就永远拿不到路由——惰性注入等的就是那一刻。
   ctx.inject(['webServer'], (webCtx: Context) => {

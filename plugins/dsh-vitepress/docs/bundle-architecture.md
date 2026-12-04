@@ -4,17 +4,17 @@
 **工具数登记口径**。工具数是本系列的硬门禁：三处代码/文档登记必须与契约测试
 断言一致，改数字时同步全部位置。
 
-## 工具数登记（当前 = 6）
+## 工具数登记（当前 = 7）
 
-| 登记位置                                             | 载体                                     | 卡 3 状态 |
-| ---------------------------------------------------- | ---------------------------------------- | --------- |
-| 代码头注释                                           | `src/index.ts` 文件头「工具数口径」段    | ✅        |
-| README                                               | `README.md`「状态与工具数口径」表        | ✅        |
-| 本文件                                               | `docs/bundle-architecture.md`（本表）    | ✅        |
-| 契约测试                                             | `src/index.test.ts` 的 `TOOL_COUNT` 断言 | ✅        |
-| 仓库级用户文档 `docs/plugins/dsh-vitepress/index.md` | 卡 5 收口时补入（避免与 e2e 卡重复建设） | ⏳ 卡 5   |
+| 登记位置                                             | 载体                                     | 补A 状态 |
+| ---------------------------------------------------- | ---------------------------------------- | -------- |
+| 代码头注释                                           | `src/index.ts` 文件头「工具数口径」段    | ✅       |
+| README                                               | `README.md`「状态与工具数口径」表        | ✅       |
+| 本文件                                               | `docs/bundle-architecture.md`（本表）    | ✅       |
+| 契约测试                                             | `src/index.test.ts` 的 `TOOL_COUNT` 断言 | ✅       |
+| 仓库级用户文档 `docs/plugins/dsh-vitepress/index.md` | 卡 5 收口时补入（避免与 e2e 卡重复建设） | ⏳ 卡 5  |
 
-演进路径：卡 1 = 0 → 卡 2 = 3 → 卡 3 = 4 → **卡 4 = 6** → 补A = 7 →
+演进路径：卡 1 = 0 → 卡 2 = 3 → 卡 3 = 4 → 卡 4 = 6 → **补A = 7** →
 扩3 = **9（终态）**。单一事实来源是 `src/index.ts` 的 `TOOL_COUNT` 常量。
 
 ## bundle 接线
@@ -85,6 +85,33 @@ factory})` 闭包；react 家族全部 external；手写 CSS 经 `__PANEL_CSS__`
 `probed` / `askedCreate` / `projects`；`knowledge.*` 的唯一写入口是面板，
 扩 3 只读。
 
+## 构建闸门（补A）
+
+第 7 个工具 `vitepress_build` 与 `vitepress_serve` **共用同一个「进程归插件管」
+原则，但生命周期完全不同**：
+
+| 维度     | `vitepress_serve`（卡 3） | `vitepress_build`（补A）                   |
+| -------- | ------------------------- | ------------------------------------------ |
+| 进程形态 | 常驻 dev / preview server | 一次性构建子进程                           |
+| 启动参数 | `dev` / `build --watch`   | `build`（**绝不 `--watch`**）              |
+| 管理器   | `ServeManager`            | `BuildManager`                             |
+| 清理时机 | 停止 / 卸载               | 退出 / 超时 / 取消 / 卸载                  |
+| 结果形态 | 端口 + 进程句柄           | `ok` / `warnings` / `deadLinks` / `errors` |
+
+两个管理器在插件入口**各自注册一条 `ctx.effect` 清理**——卸载时先杀常驻服务，
+再 `stopAll()` 掉所有在跑的构建进程树（Windows `taskkill /T /F`、POSIX 进程组），
+保证不留孤儿进程。构建子进程在 `spawn` 后**立即**挂 `error` 监听，避免 ENOENT
+变成未捕获异常把宿主带走。
+
+**边界**：`root` 必须是调用会话所属工作区里**已登记**的项目，跨工作区返回
+`notInWorkspace`；显式构建不受 `enabled`（配置面监听开关）限制；`clean` 只删
+`<docsRoot>/.vitepress/dist` 与 `<docsRoot>/.vitepress/cache`，绝对路径、`..`
+越界与其他目标一律拒绝。
+
+**预检只告警**：源码级预检（base 斜杠、favicon/head、lang、首页 hero、多页
+sidebar、部署配置）只产出 `warnings`，**不阻断构建**——VitePress 各版本配置字段
+差异大，源码正则无权替用户判定「不能构建」。
+
 ## 命令面登记（卡 4 + 扩 1）
 
 三条斜杠命令经 `@deepseek-ai/dsh-commands` 的 `ctx.commands.register` 注册：
@@ -105,7 +132,7 @@ factory})` 闭包；react 家族全部 external；手写 CSS 经 `__PANEL_CSS__`
 这条约束。
 
 **命令数 = 3**，独立登记、不计入 `TOOL_COUNT`：`TOOL_COUNT` 只数 `vitepress_*`
-工具（当前 6，终态 9），命令是另一类注册面。
+工具（当前 7，终态 9），命令是另一类注册面。
 
 `vitepress-update-docs` 与自动钩子（下节）共用同一条投递管线，但语义不同：
 它**不需要确认**（只改文档、不改代码），也**不受 `autoUpdate.enabled` 限制**

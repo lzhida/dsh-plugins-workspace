@@ -9,7 +9,7 @@
 # 记录该行为）。声明 webServer 会让它在 headless / CLI profile 下完全不装载。
 #
 # 卡 4 定了侧栏面板的数据通道后，结论仍是**不**追加 `inject: [webServer]`：
-# 面板路由只是六个工具之外的附加面，webServer 缺席时它降级即可，而工具面
+# 面板路由只是七个工具之外的附加面，webServer 缺席时它降级即可，而工具面
 # 必须照常可用。src/index.ts 的 apply() 内用**惰性注入**拿 webServer
 # （`ctx.inject(['webServer'], …)`）：服务就绪才触发子 fiber 注册路由，
 # 缺席则子 fiber 保持 PENDING、插件照常装载。

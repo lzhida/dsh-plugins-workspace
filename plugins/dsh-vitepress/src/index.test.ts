@@ -22,6 +22,7 @@ import { PROJECT_TOOL_NAMES } from './tools/project-tools.ts';
 import { SERVE_TOOL } from './tools/serve-tool.ts';
 import { DETECT_TOOL } from './tools/detect-tool.ts';
 import { INIT_TOOL } from './tools/init-tool.ts';
+import { BUILD_TOOL } from './tools/build-tool.ts';
 import {
   PANEL_SERVE_ROUTE,
   PANEL_SETTINGS_ROUTE,
@@ -189,13 +190,13 @@ describe('dsh-vitepress', () => {
     ).toBe(true);
   });
 
-  it('注册的工具数与 TOOL_COUNT 一致（卡4 为 6）', () => {
+  it('注册的工具数与 TOOL_COUNT 一致（补A 为 7）', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     const { ctx, tools } = stubCtx();
 
     apply(ctx);
 
-    expect(TOOL_COUNT).toBe(6);
+    expect(TOOL_COUNT).toBe(7);
     expect(tools).toHaveLength(TOOL_COUNT);
   });
 
@@ -215,6 +216,7 @@ describe('dsh-vitepress', () => {
       SERVE_TOOL,
       DETECT_TOOL,
       INIT_TOOL,
+      BUILD_TOOL,
     ]);
   });
 
@@ -240,7 +242,7 @@ describe('dsh-vitepress', () => {
     ]);
     expect(registered).toEqual([...COMMAND_NAMES]);
     expect(COMMAND_NAMES).toHaveLength(3);
-    expect(TOOL_COUNT).toBe(6);
+    expect(TOOL_COUNT).toBe(7);
   });
 
   it('装载后清理函数可安全调用且可重复调用', () => {
@@ -256,7 +258,7 @@ describe('dsh-vitepress', () => {
     }
   });
 
-  it('清理函数覆盖七类副作用（工具 / 引导 / 命令 / 面板路由 / 自动更新钩子 / 进程 / 监听）', () => {
+  it('清理函数覆盖八类副作用（工具 / 引导 / 命令 / 面板路由 / 自动更新钩子 / 进程 / 监听 / 构建）', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     const { ctx, disposers } = stubCtx({
       webServer: { register: () => () => {} },
@@ -265,8 +267,8 @@ describe('dsh-vitepress', () => {
     apply(ctx);
 
     // 扩 1 起有七段 effect：工具注册、引导 section、命令面、面板路由、
-    // 自动更新钩子、子进程清理、配置面监听。
-    expect(disposers.length).toBe(7);
+    // 自动更新钩子、子进程清理、配置面监听；补A 追加构建管理器清理。
+    expect(disposers.length).toBe(8);
   });
 
   it('自动更新钩子挂上 session/disposed，且默认关闭时零动作', async () => {
@@ -309,7 +311,7 @@ describe('dsh-vitepress', () => {
 
     expect(tools).toHaveLength(TOOL_COUNT);
     // 惰性注入的子 fiber 保持 PENDING：没有面板路由，也就没有它的清理函数。
-    expect(disposers.length).toBe(6);
+    expect(disposers.length).toBe(7);
   });
 
   it('webServer 可用时注册面板数据路由（四条）', () => {
@@ -332,7 +334,7 @@ describe('dsh-vitepress', () => {
       PANEL_SETTINGS_ROUTE,
       PANEL_SERVE_ROUTE,
     ]);
-    expect(disposers.length).toBe(7);
+    expect(disposers.length).toBe(8);
   });
 
   it('webServer 晚于插件就绪时补注册面板路由（惰性注入）', () => {
@@ -439,7 +441,7 @@ describe('dsh-vitepress', () => {
     expect(pkg.files).toContain('docs');
   });
 
-  it('工具数在 README 与 bundle 架构文档里登记为 6', () => {
+  it('工具数在 README 与 bundle 架构文档里登记为 7', () => {
     const readme = readFileSync(
       new URL('../README.md', import.meta.url),
       'utf8',
@@ -449,10 +451,10 @@ describe('dsh-vitepress', () => {
       'utf8',
     );
 
-    expect(readme).toContain('**工具数 = 6**');
+    expect(readme).toContain('**工具数 = 7**');
     expect(readme).toContain('| 卡 4 引导 + 面板');
-    expect(architecture).toContain('## 工具数登记（当前 = 6）');
-    expect(architecture).toContain('**卡 4 = 6**');
+    expect(architecture).toContain('## 工具数登记（当前 = 7）');
+    expect(architecture).toContain('**补A = 7**');
   });
 
   it('依赖策略：框架包只进 devDependencies 且不进运行时依赖', () => {

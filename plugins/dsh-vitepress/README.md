@@ -3,11 +3,11 @@
 dsh（DeepSeek Harness）的 VitePress 文档站插件：**检测项目是否为 VitePress 项目**、
 按工作区持久化文档配置、按需在线验证（默认关闭）、会话内引导创建与侧栏配置面板。
 
-> 本包当前处于系列开发中（扩 1 完成 / 共 10 卡）。卡 1 落包骨架与检测纯函数，
+> 本包当前处于系列开发中（补A 完成 / 共 10 卡）。卡 1 落包骨架与检测纯函数，
 > 卡 2 落按工作区隔离的配置持久化与 3 个项目工具，卡 3 落配置面监听与
 > vitepress 进程管理，卡 4 落检测/建站工具、system-prompt 引导、命令面与
-> 侧栏配置面板，扩 1 落会话结束自动更新文档（含手动命令），**工具数 = 6**
-> （扩 1 只加命令不加工具）。
+> 侧栏配置面板，扩 1 落会话结束自动更新文档（含手动命令），补A 落一次性构建
+> 闸门 `vitepress_build`，**工具数 = 7**。
 
 ## 状态与工具数口径
 
@@ -52,7 +52,7 @@ pnpm --filter @zhidal/dsh-vitepress run build:client
 依赖的 web 面——声明 `webServer` 会让它在 headless / CLI profile 下完全不装载。
 卡 4 定了面板数据通道后结论不变：**不**声明行级 `inject`。面板路由改走**惰性注入**
 （`ctx.inject(['webServer'], …)`）——子 fiber 在 webServer 就绪时才触发回调，
-缺席时保持 PENDING，六个工具与引导链路照常可用；这也是本仓既有做法
+缺席时保持 PENDING，七个工具与引导链路照常可用；这也是本仓既有做法
 （`plugins/dsh-llm-fallback/src/index.ts:414`、`plugins/dsh-kanban/src/index.ts:365`）。
 
 ## 检测纯函数（卡 1）
@@ -123,7 +123,7 @@ id——含 `/`、`:`、空格、超长 UTF-8——都得到合法且不超长�
 走 `@deepseek-ai/dsh-atomic-write`（随机后缀兄弟 + rename），读者只会看到旧的
 完整内容或新的完整内容。不做跨进程文件锁（单实例假设）。
 
-## 工具（卡 2 + 卡 3 + 卡 4）
+## 工具（卡 2 + 卡 3 + 卡 4 + 补A）
 
 | 工具                       | 作用                                                      |
 | -------------------------- | --------------------------------------------------------- |
@@ -133,6 +133,7 @@ id——含 `/`、`:`、空格、超长 UTF-8——都得到合法且不超长�
 | `vitepress_serve`          | 手动启停 vitepress 进程（`action=start\|stop\|status`）   |
 | `vitepress_detect`         | 检测当前工作区是否为 VitePress 项目（幂等，首检状态落盘） |
 | `vitepress_init`           | 按项目上下文初始化文档站骨架（幂等，不装依赖）            |
+| `vitepress_build`          | 一次性构建（`action=build`）/ 受控清理（`action=clean`）  |
 
 **工作区归属由工具自动判定，不需要入参**：`exec.agent.session.header.cwd` →
 `ctx.workspaceRegistry.resolveByPath(cwd)`。任一步失败都返回明确错误，**绝不
@@ -345,7 +346,7 @@ localStorage，首屏默认取列表第一个。**跨工作区隔离由 host 侧
 写入口，扩 3（知识桥接）只读不写。
 
 `webServer` 走**惰性注入**（`ctx.inject(['webServer'], …)`）：服务就绪才触发子
-fiber 并注册路由，缺席则子 fiber 保持 PENDING——面板没有路由，六个工具与引导
+fiber 并注册路由，缺席则子 fiber 保持 PENDING——面板没有路由，七个工具与引导
 链路照常可用。因此插件行**不需要** `inject: [webServer]`（行级 inject 是硬依赖，
 会让整个插件在非 web profile 下停摆）。
 
@@ -450,6 +451,52 @@ DOM）、无硬编码颜色（hex/rgb/hsl）、必须含 `--dsw-alias-`；产物
 子代理会话会白烧窗口、静默吞掉主会话的更新）；`subagents` 与 `workspaces` 一样
 按取值函数现取（两者都是 async provider）；失败由共用的 `deliverWithRetry`
 重试一次，仍失败才告警并转 `pending`——**不跨工作区兜底**（只处理 `cwd` 命中的那个工作区）。
+
+## 文档构建与发布闸门（补A）
+
+`vitepress_build` 是第 7 个工具，把「能不能发布」这件事变成一次可判定的调用。
+
+- **`action=build`**：对**当前工作区已登记**的项目跑一次 `vitepress build <docsRoot>`。
+  一次性执行，**绝不带 `--watch`**（`--watch` 是常驻进程，那是 `vitepress_serve`
+  的活）。返回 `ok` / `outDir`（默认 `<docsRoot>/.vitepress/dist`）/ `durationMs` /
+  `warnings` / `deadLinks` / `errors` / `exitCode` / `stderrTail`；失败时额外给
+  `causes`——版本不匹配、配置语法错误、资源缺失、依赖未安装四条常见原因。
+- **`action=clean`**：只删 `<docsRoot>/.vitepress/dist` 与 `<docsRoot>/.vitepress/cache`
+  两个固定目标。绝对路径、`..` 越界与其他路径一律拒绝（`target` 只接受
+  `all` / `dist` / `cache`）。`removed` 列本次**真删掉**的，`absent` 列本次范围
+  内**本来就不存在**（因而没被删也没被触碰）的，`skipped` 列因不在本次范围内
+  **完全没被触碰**的产物。
+- **运行时依赖（Windows 限制）**：vitepress 必须以 devDependency 装在
+  **项目本地**（`pnpm add -D vitepress`）。Windows 上 spawn 不经 shell，PATH
+  上的全局 `vitepress` 命令必然 ENOENT——全局/PATH 兜底不受支持，该情形会
+  明确返回 `dependencyMissing: true` 与安装提示，而不是静默失败。
+
+### 预检只告警，绝不阻断
+
+构建前做一轮源码级预检（不执行用户配置源码，只按文本解析）：
+
+| 检查项                   | 提示                                          |
+| ------------------------ | --------------------------------------------- |
+| `base` 首尾斜杠          | `base` 不是 `/xx/` 形态，静态资源路径可能错位 |
+| `favicon` / `head`       | 站点图标与自定义 head 可能缺失                |
+| `lang` / `locales`       | 页面语言属性可能不正确                        |
+| 首页 `layout: home`      | 缺 `hero`，首页会缺少主视觉                   |
+| 多页但没有 `sidebar`     | 多页站点可能缺少侧边导航                      |
+| `vercel.json` 等部署配置 | 部署前请核对 base 与部署路径是否一致          |
+
+预检结果只进 `warnings`——VitePress 各版本配置字段差异太大，源码级正则只能提示，
+**绝不能替用户决定「不能构建」**。
+
+### 生命周期与边界
+
+- **超时**：默认 5 分钟（`300000ms`），可用 `timeoutMs` 覆盖。超时/取消会杀掉
+  **整棵进程树**（Windows 走 `taskkill /T /F`，POSIX 走进程组）。
+- **不留孤儿进程**：构建管理器在插件级共享，卸载时经 `ctx.effect` 统一 `stopAll()`。
+- **工作区隔离**：`root` 必须是调用会话所属工作区里已登记的项目；跨工作区返回
+  `notInWorkspace`——不能拿本会话权限去构建别人工作区的代码。
+- **不受 `enabled` 限制**：`enabled` 只管配置面监听，显式构建/清理是用户明确意图。
+- **依赖缺失**：vitepress 没装时明确报告 `dependencyMissing=true` 并给出
+  `pnpm add -D vitepress`。
 
 ## 开发
 

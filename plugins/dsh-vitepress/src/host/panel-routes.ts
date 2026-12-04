@@ -23,7 +23,7 @@
  * ## 为什么不把 `webServer` 写进插件的 `inject`
  *
  * `inject` 是**硬依赖**：宿主形态缺该服务时插件 fiber 处于 INACTIVE，
- * `apply` 根本不执行——那六个工具（detect/init/serve/project×3）会跟着
+ * `apply` 根本不执行——那七个工具（detect/init/serve/build/project×3）会跟着
  * 一起消失，headless 形态等于插件没装。所以本文件走**软取**
  * `ctx.get('webServer')`：取不到只告警并跳过面板路由，工具面毫发无损。
  * 同理 `workspaceRegistry` 也是软取（取不到时工作区列表返回空并标注

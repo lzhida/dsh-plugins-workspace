@@ -292,7 +292,7 @@ export function resolveVitepressEntry(
  *
  * @param child 子进程。
  */
-async function defaultKillTree(child: ChildProcess): Promise<void> {
+export async function defaultKillTree(child: ChildProcess): Promise<void> {
   const pid = child.pid;
   if (pid === undefined) return;
   if (process.platform === 'win32') {
