@@ -283,7 +283,12 @@ describe('dsh-vitepress', () => {
       const notices: Array<{ changed: string[] }> = [];
       const watcher = createConfigSurfaceWatcher({
         pollIntervalMs: 40,
-        debounceMs: 80,
+        // 防抖窗口开得比「三次写入的最坏耗时」宽裕得多：本测试用真实定时器，
+        // 全量套件 186 个 worker 并发时单次 sleep 可能被拖到几百毫秒，
+        // 窗口太窄就会让合法变更落进不同窗口、误报成多次提示。
+        // 防抖是 trailing-edge 重置（watcher.ts 的 schedule），窗口只从
+        // 「首次检测到变更」起算，因此放宽窗口不改变被测语义。
+        debounceMs: 1500,
         // 强制走轮询：fsWatch 抛错即降级。
         fsWatch: async () => {
           throw new Error('unsupported');
@@ -312,8 +317,13 @@ describe('dsh-vitepress', () => {
       await touch(configPath, 4_000);
 
       // 防抖窗口过去后：只提示一次，且 changed 合并去重。
-      await sleep(400);
-      expect(notices).toHaveLength(1);
+      // 用条件等待而不是固定 sleep：既能等够窗口，又能在窗口一过就断言。
+      await vi.waitFor(
+        () => {
+          expect(notices).toHaveLength(1);
+        },
+        { timeout: 10_000, interval: 50 },
+      );
       expect(notices[0]?.changed).toEqual([
         '.vitepress/config.ts',
         '.vitepress/theme/index.ts',

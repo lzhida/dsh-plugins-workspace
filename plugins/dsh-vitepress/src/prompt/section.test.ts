@@ -82,6 +82,27 @@ describe('dsh-vitepress', () => {
       expect(SECTION_TEXT).toContain('读取失败要报错');
     });
 
+    it('引导文案写明 layout 是 frontmatter 字段而非 site config 顶层项', () => {
+      expect(SECTION_TEXT).toContain('页面 frontmatter 字段');
+      expect(SECTION_TEXT).toContain('落地页');
+      expect(SECTION_TEXT).toContain('不套默认样式');
+      // 认知修正必须带上「写进 config 会静默无效」这句，否则 agent 还会去改配置。
+      expect(SECTION_TEXT).toContain('会被静默忽略');
+    });
+
+    it('引导文案给出官方参考锚点清单', () => {
+      for (const anchor of [
+        'reference/site-config',
+        'reference/frontmatter-config',
+        'reference/default-theme-config',
+        'reference/default-theme-home-page',
+        'guide/i18n',
+        'guide/routing',
+      ]) {
+        expect(SECTION_TEXT).toContain(anchor);
+      }
+    });
+
     it('引导文案不含知识索引正文（那是扩 3 的职责）', () => {
       // 只允许检索指引，不允许出现索引正文注入的表述。
       expect(SECTION_TEXT).not.toContain('llms.txt');

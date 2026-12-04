@@ -167,11 +167,15 @@ export async function runI18nCommand(
   const original = await readConfigText(configPath);
   const base = original ?? renderBaseConfig(basename(project.root));
   // VitePress 语义：root = 默认语言（主语言，文件在 srcDir 根）；
-  // 次语言键对应 `docs/<次语言>/` 子目录。不再写 `[primary]` 键——
-  // 主语言文件没有子目录，写了也是指向一个空目录。
+  // 次语言键对应 `docs/<次语言>/` 子目录，`link` 取其目录（官方缺省 `/键/`）。
+  // 不再写 `[primary]` 键——主语言文件没有子目录，写了也是指向一个空目录。
   const patched = patchLocales(base, {
     root: { label: langLabel(primary), lang: primary },
-    [secondary]: { label: langLabel(secondary), lang: secondary },
+    [secondary]: {
+      label: langLabel(secondary),
+      lang: secondary,
+      link: `/${secondary}/`,
+    },
   });
   if (patched.changed) {
     await writeConfigText(configPath, patched.source);

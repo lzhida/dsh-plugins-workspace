@@ -14,11 +14,16 @@ import {
   INIT_SCRIPT_DEV,
   INIT_SCRIPT_PREVIEW,
   INIT_TOOL,
+  buildLocales,
   createInitTool,
+  deriveSiteMetadata,
   detectPackageManager,
   detectProjectLang,
+  parseAppearance,
   renderConfigMts,
+  renderGuideMd,
   renderIndexMd,
+  toGithubUrl,
 } from './init-tool.ts';
 
 const temps: string[] = [];
@@ -308,6 +313,24 @@ describe('dsh-vitepress', () => {
         'utf8',
       );
       expect(config).toContain('locales');
+      // 官方语义：root 是默认语言（不带 link），子 locale 带 /<键>/ 入口。
+      expect(config).toMatch(/'root': \{ label: /);
+      expect(config).toMatch(/'root': \{[^}]*lang: '[a-z]{2}-[A-Z]{2}'[^}]*\}/);
+      expect(config).toMatch(/'[a-z]{2}': \{[^}]*link: '\/[a-z]{2}\/'/);
+      // V2 评审 MUST-FIX：声明了 /<键>/ 入口就必须落对应文件，否则切语言
+      // 直接 404。入口首页与 guide 镜像都要建出来。
+      const subKey = config.match(
+        /'([a-z]{2})': \{[^}]*link: '\/([a-z]{2})\/'/,
+      );
+      expect(subKey).not.toBeNull();
+      const key = subKey?.[1] ?? '';
+      expect(key).not.toBe('');
+      await expect(
+        readFile(join(root, 'docs', key, 'index.md'), 'utf8'),
+      ).resolves.toContain('layout: home');
+      await expect(
+        readFile(join(root, 'docs', key, 'guide', 'index.md'), 'utf8'),
+      ).resolves.toContain('layout: doc');
     });
 
     it('i18n 关闭时不写 locales', async () => {
@@ -325,6 +348,153 @@ describe('dsh-vitepress', () => {
       );
       expect(config).not.toContain('locales');
     });
+
+    it('站点元数据从 package.json 推导 title/description/lang 与 socialLinks', async () => {
+      const root = await makeRoot();
+      await writeFile(
+        join(root, 'package.json'),
+        JSON.stringify({
+          name: 'vitepress-demo',
+          description: '示例站点：中文文档',
+          repository: 'git+https://github.com/acme/demo.git',
+        }),
+        'utf8',
+      );
+      await writeFile(
+        join(root, 'README.md'),
+        '这是一个中文项目，文档用中文写。',
+        'utf8',
+      );
+      const configDir = await makeTempConfig();
+      const tool = createInitTool(stubCtx(), {
+        configDir: () => configDir,
+        workspaces: fakeWorkspaces('ws-1', root),
+      });
+
+      const result = await run(tool, { root });
+      expect(result.title).toBe('vitepress-demo');
+      expect(result.lang).toBe('zh-CN');
+
+      const config = await readFile(
+        join(root, 'docs', '.vitepress', INIT_CONFIG_FILE),
+        'utf8',
+      );
+      expect(config).toContain("title: 'vitepress-demo'");
+      expect(config).toContain("description: '示例站点：中文文档'");
+      expect(config).toContain("lang: 'zh-CN'");
+      expect(config).toContain(
+        "socialLinks: [{ icon: 'github', link: 'https://github.com/acme/demo' }]",
+      );
+    });
+
+    it('首页用 home 布局并带官方 hero / features 结构', async () => {
+      const root = await makeRoot();
+      const configDir = await makeTempConfig();
+      const tool = createInitTool(stubCtx(), {
+        configDir: () => configDir,
+        workspaces: fakeWorkspaces('ws-1', root),
+      });
+
+      await run(tool, { root });
+      const index = await readFile(join(root, 'docs', 'index.md'), 'utf8');
+      expect(index.startsWith('---\nlayout: home')).toBe(true);
+      expect(index).toContain('hero:');
+      expect(index).toContain('tagline:');
+      expect(index).toContain('actions:');
+      expect(index).toContain('features:');
+      expect(index).toContain('icon:');
+      // layout 是 frontmatter 概念，不能落到 config.mts 顶层。
+      const config = await readFile(
+        join(root, 'docs', '.vitepress', INIT_CONFIG_FILE),
+        'utf8',
+      );
+      expect(config).not.toMatch(/(^|\n)\s*layout\s*:/);
+    });
+
+    it('指南页用 doc 布局，首页的 /guide/ 按钮有落点', async () => {
+      const root = await makeRoot();
+      const configDir = await makeTempConfig();
+      const tool = createInitTool(stubCtx(), {
+        configDir: () => configDir,
+        workspaces: fakeWorkspaces('ws-1', root),
+      });
+
+      const result = await run(tool, { root });
+      expect(result.files).toContain('docs/guide/index.md');
+      const guide = await readFile(
+        join(root, 'docs', 'guide', 'index.md'),
+        'utf8',
+      );
+      expect(guide.startsWith('---\nlayout: doc')).toBe(true);
+    });
+
+    it('config 用 defineConfig 包裹且 themeConfig 覆盖官方最小可用集', async () => {
+      const root = await makeRoot();
+      const configDir = await makeTempConfig();
+      const tool = createInitTool(stubCtx(), {
+        configDir: () => configDir,
+        workspaces: fakeWorkspaces('ws-1', root),
+      });
+
+      await run(tool, { root });
+      const config = await readFile(
+        join(root, 'docs', '.vitepress', INIT_CONFIG_FILE),
+        'utf8',
+      );
+      expect(config).toContain("import { defineConfig } from 'vitepress'");
+      expect(config).toContain('export default defineConfig({');
+      expect(config).toContain('themeConfig: {');
+      for (const key of [
+        'nav:',
+        'sidebar:',
+        'outline:',
+        'socialLinks:',
+        'lastUpdated: {',
+      ]) {
+        expect(config).toContain(key);
+      }
+    });
+
+    it('titleTemplate / favicon / appearance / lastUpdated 参数落到配置里', async () => {
+      const root = await makeRoot();
+      const configDir = await makeTempConfig();
+      const tool = createInitTool(stubCtx(), {
+        configDir: () => configDir,
+        workspaces: fakeWorkspaces('ws-1', root),
+      });
+
+      const result = await run(tool, {
+        root,
+        titleTemplate: ':title | 演示站',
+        favicon: '/logo.svg',
+        appearance: 'off',
+        lastUpdated: false,
+      });
+      expect(result.appearance).toBe('off');
+      expect(result.lastUpdated).toBe(false);
+
+      const config = await readFile(
+        join(root, 'docs', '.vitepress', INIT_CONFIG_FILE),
+        'utf8',
+      );
+      expect(config).toContain("titleTemplate: ':title | 演示站'");
+      expect(config).toContain(
+        "head: [['link', { rel: 'icon', href: '/logo.svg' }]]",
+      );
+      expect(config).toContain('appearance: false');
+      expect(config).not.toContain('lastUpdated');
+    });
+
+    it('favicon 不以 / 开头时拒绝（避免写成站点外路径）', async () => {
+      const root = await makeRoot();
+      const tool = createInitTool(stubCtx(), {
+        configDir: () => 'E:\\cfg',
+        workspaces: fakeWorkspaces('ws-1', root),
+      });
+      await expect(run(tool, { root, favicon: 'logo.svg' })).rejects.toThrow(
+        /favicon/,
+      );
+    });
   });
 
   describe('renderIndexMd / renderConfigMts', () => {
@@ -332,6 +502,71 @@ describe('dsh-vitepress', () => {
       const md = renderIndexMd('我的站');
       expect(md.startsWith('---\nlayout: home')).toBe(true);
       expect(md).toContain('我的站');
+    });
+
+    it('appearance 三档按官方枚举映射', () => {
+      const auto = renderConfigMts({ title: 'T', defaultTheme: 'default' });
+      expect(auto).toContain('appearance: true');
+      const dark = renderConfigMts({
+        title: 'T',
+        defaultTheme: 'default',
+        appearance: 'dark',
+      });
+      expect(dark).toContain("appearance: 'dark'");
+      const off = renderConfigMts({
+        title: 'T',
+        defaultTheme: 'default',
+        appearance: 'off',
+      });
+      expect(off).toContain('appearance: false');
+    });
+
+    it('lastUpdated 默认开（Git 时间戳 + 自定义文案）', () => {
+      const config = renderConfigMts({ title: 'T', defaultTheme: 'default' });
+      expect(config).toContain('lastUpdated: true');
+      expect(config).toContain("lastUpdated: { text: '最后更新于' }");
+    });
+
+    it('locales 里 root 不带 link、子 locale 带 /<键>/ 入口', () => {
+      const config = renderConfigMts({
+        title: 'T',
+        defaultTheme: 'default',
+        locales: {
+          root: { label: '简体中文', lang: 'zh-CN' },
+          en: { label: 'English', lang: 'en-US', link: '/en/' },
+        },
+      });
+      expect(config).toContain("'root': { label: '简体中文', lang: 'zh-CN' }");
+      expect(config).toContain(
+        "'en': { label: 'English', lang: 'en-US', link: '/en/' }",
+      );
+      // 官方语义提醒（root 是默认语言）必须写进生成的配置里。
+      expect(config).toContain('locales.root 是默认语言');
+    });
+
+    it('repository 能归一成 GitHub 地址时才写 socialLinks', () => {
+      const withRepo = renderConfigMts({
+        title: 'T',
+        defaultTheme: 'default',
+        repository: 'git@github.com:acme/demo.git',
+      });
+      expect(withRepo).toContain(
+        "socialLinks: [{ icon: 'github', link: 'https://github.com/acme/demo' }]",
+      );
+      const withoutRepo = renderConfigMts({
+        title: 'T',
+        defaultTheme: 'default',
+        repository: 'https://gitlab.com/acme/demo',
+      });
+      expect(withoutRepo).toContain('socialLinks: []');
+    });
+
+    it('指南页带 doc 布局与 sidebar 指引', () => {
+      const md = renderGuideMd('我的站');
+      expect(md.startsWith('---\nlayout: doc')).toBe(true);
+      expect(md).toContain('我的站');
+      expect(md).toContain('themeConfig.sidebar');
+      expect(md).toContain('layout: page');
     });
 
     it('srcDir 为默认 docs 时不写入（保持配置最简）', () => {
@@ -388,6 +623,76 @@ describe('dsh-vitepress', () => {
         'utf8',
       );
       expect(await detectProjectLang(root)).toBe('en');
+    });
+  });
+
+  describe('toGithubUrl / deriveSiteMetadata / parseAppearance / buildLocales', () => {
+    it('toGithubUrl 归一 https / git+ / ssh / github: / 裸 owner-repo 五种形态', () => {
+      expect(toGithubUrl('https://github.com/acme/demo')).toBe(
+        'https://github.com/acme/demo',
+      );
+      expect(toGithubUrl('git+https://github.com/acme/demo.git')).toBe(
+        'https://github.com/acme/demo',
+      );
+      expect(toGithubUrl('git@github.com:acme/demo.git')).toBe(
+        'https://github.com/acme/demo',
+      );
+      expect(toGithubUrl('github:acme/demo')).toBe(
+        'https://github.com/acme/demo',
+      );
+      expect(toGithubUrl('acme/demo')).toBe('https://github.com/acme/demo');
+      // 非 GitHub 仓库不猜，直接放弃图标。
+      expect(toGithubUrl('https://gitlab.com/acme/demo')).toBeUndefined();
+      expect(toGithubUrl(undefined)).toBeUndefined();
+      expect(toGithubUrl('   ')).toBeUndefined();
+    });
+
+    it('deriveSiteMetadata 缺 package.json 时回退目录名与语言探测', () => {
+      const metadata = deriveSiteMetadata({}, 'E:\\proj\\my-docs', 'en');
+      expect(metadata.title).toBe('my-docs');
+      expect(metadata.lang).toBe('en-US');
+      expect(metadata.description).toBeUndefined();
+      expect(metadata.repository).toBeUndefined();
+    });
+
+    it('deriveSiteMetadata 认 repository 的对象形态', () => {
+      const metadata = deriveSiteMetadata(
+        { name: 'demo', repository: { url: 'github:acme/demo' } },
+        'E:\\proj',
+        'zh',
+      );
+      expect(metadata.title).toBe('demo');
+      expect(metadata.lang).toBe('zh-CN');
+      expect(metadata.repository).toBe('github:acme/demo');
+    });
+
+    it('parseAppearance 缺省 auto，非法值报错', () => {
+      expect(parseAppearance(undefined)).toBe('auto');
+      expect(parseAppearance('dark')).toBe('dark');
+      expect(() => parseAppearance('light')).toThrow(/appearance/);
+    });
+
+    it('buildLocales 让主语言落 root、次语言带 link 入口', async () => {
+      const zhRoot = await makeRoot();
+      await writeFile(
+        join(zhRoot, 'README.md'),
+        '这是一个中文项目，文档用中文写。',
+        'utf8',
+      );
+      const zhLocales = await buildLocales(zhRoot);
+      expect(zhLocales.root?.lang).toBe('zh-CN');
+      expect(zhLocales.root?.link).toBeUndefined();
+      expect(zhLocales.en?.link).toBe('/en/');
+
+      const enRoot = await makeRoot();
+      await writeFile(
+        join(enRoot, 'README.md'),
+        'This is an English project with English docs only.',
+        'utf8',
+      );
+      const enLocales = await buildLocales(enRoot);
+      expect(enLocales.root?.lang).toBe('en-US');
+      expect(enLocales.zh?.link).toBe('/zh/');
     });
   });
 });
