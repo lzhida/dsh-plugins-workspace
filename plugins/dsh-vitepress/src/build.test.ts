@@ -123,6 +123,24 @@ describe('dsh-vitepress', () => {
       expect(parsed.deadLinks).toContain('/nowhere');
     });
 
+    it('识别 VitePress 1.x 的 `(!) Found dead link X in file Y` 行', () => {
+      // 真机 e2e 抓到的实际输出（v1.6.4）：死链逐条以 `(!)` 开头，
+      // 若不单独识别会被 warning 规则抢走，deadLinks 永远为空。
+      const parsed = parseBuildOutput(
+        '',
+        [
+          '(!) Found dead link ./definitely-missing-page in file broken.md',
+          '[vitepress] 1 dead link(s) found.',
+        ].join('\n'),
+      );
+      expect(parsed.deadLinks).toEqual([
+        'broken.md -> ./definitely-missing-page',
+      ]);
+      expect(parsed.warnings.some((w) => w.includes('Found dead link'))).toBe(
+        false,
+      );
+    });
+
     it('空行结束死链区块，后续普通行不再被收集为死链', () => {
       const parsed = parseBuildOutput(
         [

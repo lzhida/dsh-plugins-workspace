@@ -276,6 +276,16 @@ export function parseBuildOutput(
       continue;
     }
 
+    // VitePress 1.x 构建失败时逐条打印的形态：
+    // `(!) Found dead link ./missing in file guide/intro.md`。
+    // 这一行同时命中 `(!)` 的 warning 规则，必须在 warning 判定之前拦下，
+    // 否则真实死链会被记成一条 warning、`deadLinks` 永远是空数组。
+    const found = /Found dead link\s+(\S+)\s+in file\s+(\S+)/i.exec(line);
+    if (found !== null) {
+      deadLinks.push(`${found[2]} -> ${found[1]}`);
+      continue;
+    }
+
     // 区块标题本身不是死链，只作为进入区块的信号。
     if (/dead\s*links?\b/i.test(line)) {
       inDeadLinkBlock = true;
