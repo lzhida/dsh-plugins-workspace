@@ -62,10 +62,12 @@ export const SECTION_TEXT = `## 文档站（dsh-vitepress）
    **问过之后**再调 \`vitepress_detect\` 并传 \`markAsked: true\` 置位，此后同一
    工作区不再询问。用户拒绝就到此为止，不要反复劝。
 3. 用户同意后调 \`vitepress_init\`（可传 \`docsRoot\` / \`title\` / \`appearance\` /
-   \`lastUpdated\` / \`titleTemplate\` / \`favicon\`）。它会写 \`index.md\`（home 布局）、
-   \`guide/index.md\`、\`.vitepress/config.mts\`（\`defineConfig\` + 最小 \`themeConfig\`）
-   与 \`package.json\` 的三个文档脚本，**但不装依赖**——按返回体的 install 提示
-   让用户先跑 install。站点 title/description 自动取 \`package.json\`，不必手填。
+   \`lastUpdated\` / \`titleTemplate\` / \`favicon\` / \`sections\`）。它按分节写多个
+   页面（默认 getting-started / guide / reference / api / faq / changelog）、
+   首页 \`index.md\`（home 布局）、\`.vitepress/config.mts\`（\`defineConfig\` + 最小
+   \`themeConfig\`，nav/sidebar 由目录扫描推断）与 \`package.json\` 的三个文档
+   脚本，**但不装依赖**——按返回体的 install 提示让用户先跑 install。站点
+   title/description 自动取 \`package.json\`，不必手填。
 4. 需要在线看一眼时调 \`vitepress_serve\`（\`action: start\`）。这是手动动作，
    不要自作主张常驻起进程。
 
@@ -79,6 +81,13 @@ export const SECTION_TEXT = `## 文档站（dsh-vitepress）
 \`page\`（不套默认样式，做完全自定义页面时用）。它**不是** site config 的顶层
 字段——想「全局设一下布局」而去改 \`config.mts\` 是错的，写了会被静默忽略。
 
+**按项目语境选骨架**：\`sections\` 不是越多越好——库/SDK 用 getting-started +
+guide + reference + api + changelog；应用类项目加 faq 更实用；只有几篇说明的
+小工具就只传 \`sections: ["guide"]\`（首页 hero 主按钮会自动回落到 \`/guide/\`）。
+已存在的文件一律跳过并在返回体 \`skipped\` 里列出，重复 init 不覆盖用户正文；
+根目录有 \`README.md\` 时首页改为收编 README 正文（\`homeSource: "README.md"\`，
+原文件不改动，相对图片路径会在 \`homeWarnings\` 里提示）。
+
 **需要官方口径时查这几页**（不要凭记忆写配置）：
 - \`vitepress.dev/zh/reference/site-config\`：title/description/lang/base/head/
   appearance/lastUpdated/srcDir/outDir 与构建钩子；
@@ -86,6 +95,8 @@ export const SECTION_TEXT = `## 文档站（dsh-vitepress）
 - \`/zh/reference/default-theme-config\`：nav/sidebar/outline/socialLinks/
   lastUpdated 的结构；
 - \`/zh/reference/default-theme-home-page\`：hero / features 每项的字段；
+- \`/zh/reference/default-theme-layout\`：默认主题里 \`layout: doc/home/page\`
+  三者的实际渲染差异（想改页面结构先看这页）；
 - \`/zh/guide/i18n\`：\`locales\` 的 root 语义（默认语言文件留在根）与目录约定；
 - \`/zh/guide/routing\`：root / srcDir / cleanUrls 的真实解析规则。
 

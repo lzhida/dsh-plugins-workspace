@@ -314,13 +314,12 @@ describe('dsh-vitepress', () => {
       );
       expect(config).toContain('locales');
       // 官方语义：root 是默认语言（不带 link），子 locale 带 /<键>/ 入口。
-      expect(config).toMatch(/'root': \{ label: /);
-      expect(config).toMatch(/'root': \{[^}]*lang: '[a-z]{2}-[A-Z]{2}'[^}]*\}/);
-      expect(config).toMatch(/'[a-z]{2}': \{[^}]*link: '\/[a-z]{2}\/'/);
-      // V2 评审 MUST-FIX：声明了 /<键>/ 入口就必须落对应文件，否则切语言
-      // 直接 404。入口首页与 guide 镜像都要建出来。
+      expect(config).toMatch(
+        /'root': \{ label: '[^']+', lang: '[a-z]{2}-[A-Z]{2}' \}/,
+      );
+      // 多语言时子 locale 带独立 themeConfig，所以这里按多行结构匹配。
       const subKey = config.match(
-        /'([a-z]{2})': \{[^}]*link: '\/([a-z]{2})\/'/,
+        /'([a-z]{2})': \{\s*\n\s*label: '[^']+',\s*\n\s*lang: '[a-z]{2}-[A-Z]{2}',\s*\n\s*link: '\/([a-z]{2})\/'/,
       );
       expect(subKey).not.toBeNull();
       const key = subKey?.[1] ?? '';
@@ -703,3 +702,188 @@ async function makeTempConfig(): Promise<string> {
   temps.push(dir);
   return dir;
 }
+
+describe('dsh-vitepress', () => {
+  it('默认生成多页骨架，并按目录推断 nav/sidebar', async () => {
+    const root = await makeRoot();
+    const configDir = await makeTempConfig();
+    const tool = createInitTool(stubCtx(), {
+      configDir: () => configDir,
+      workspaces: fakeWorkspaces('ws-1', root),
+    });
+
+    const result = await run(tool, { root });
+    expect(result.created).toBe(true);
+    for (const rel of [
+      'docs/index.md',
+      'docs/getting-started.md',
+      'docs/guide/index.md',
+      'docs/reference/index.md',
+      'docs/api/index.md',
+      'docs/faq.md',
+      'docs/changelog.md',
+    ]) {
+      expect(result.files).toContain(rel);
+    }
+    const home = await readFile(join(root, 'docs', 'index.md'), 'utf8');
+    expect(home).toContain('layout: home');
+    expect(home).toContain('link: /getting-started');
+
+    const config = await readFile(
+      join(root, 'docs', '.vitepress', INIT_CONFIG_FILE),
+      'utf8',
+    );
+    expect(config).toContain("link: '/guide/'");
+    expect(config).toContain("link: '/reference/'");
+    expect(config).toContain("search: { provider: 'local' }");
+    // 首页不是侧栏条目（由站点标题承载）。
+    expect(config).not.toContain("{ text: 'Index'");
+  });
+
+  it('only 裁剪分节，未列出的分节不生成', async () => {
+    const root = await makeRoot();
+    const configDir = await makeTempConfig();
+    const tool = createInitTool(stubCtx(), {
+      configDir: () => configDir,
+      workspaces: fakeWorkspaces('ws-1', root),
+    });
+
+    const result = await run(tool, { root, sections: ['guide'] });
+    expect(result.files).toContain('docs/guide/index.md');
+    expect(result.files).not.toContain('docs/api/index.md');
+    expect(result.files).not.toContain('docs/faq.md');
+    // 首页 hero 主按钮在 getting-started 缺席时回落到 /guide/。
+    const home = await readFile(join(root, 'docs', 'index.md'), 'utf8');
+    expect(home).toContain('link: /guide/');
+  });
+
+  it('sections 含未知分节时报 invalidInput', async () => {
+    const root = await makeRoot();
+    const configDir = await makeTempConfig();
+    const tool = createInitTool(stubCtx(), {
+      configDir: () => configDir,
+      workspaces: fakeWorkspaces('ws-1', root),
+    });
+
+    await expect(
+      run(tool, { root, sections: ['guide', 'nope'] }),
+    ).rejects.toThrow(/未知分节：nope/);
+  });
+
+  it('sidebar 按数字前缀排序，中文目录也稳定', async () => {
+    const root = await makeRoot();
+    await mkdir(join(root, 'docs', 'guide'), { recursive: true });
+    await writeFile(
+      join(root, 'docs', 'guide', '2-安装.md'),
+      '# 安装\n',
+      'utf8',
+    );
+    await writeFile(
+      join(root, 'docs', 'guide', '10-配置.md'),
+      '# 配置\n',
+      'utf8',
+    );
+    const configDir = await makeTempConfig();
+    const tool = createInitTool(stubCtx(), {
+      configDir: () => configDir,
+      workspaces: fakeWorkspaces('ws-1', root),
+    });
+
+    await run(tool, { root });
+    const config = await readFile(
+      join(root, 'docs', '.vitepress', INIT_CONFIG_FILE),
+      'utf8',
+    );
+    const first = config.indexOf('/guide/2-');
+    const second = config.indexOf('/guide/10-');
+    expect(first).toBeGreaterThan(-1);
+    expect(second).toBeGreaterThan(first);
+    // 标题取一级标题而非文件名。
+    expect(config).toContain("text: '安装'");
+  });
+
+  it('README 收编为首页：正文进 index.md，原文件不改动', async () => {
+    const root = await makeRoot();
+    await writeFile(
+      join(root, 'README.md'),
+      '# 我的项目\n\n一句话介绍。\n\n![截图](./assets/a.png)\n',
+      'utf8',
+    );
+    const configDir = await makeTempConfig();
+    const tool = createInitTool(stubCtx(), {
+      configDir: () => configDir,
+      workspaces: fakeWorkspaces('ws-1', root),
+    });
+
+    const result = await run(tool, { root });
+    expect(result.homeSource).toBe('README.md');
+    const homeWarnings = (result.homeWarnings ?? []) as string[];
+    expect(homeWarnings).toHaveLength(1);
+    expect(homeWarnings[0]).toContain('./assets/a.png');
+    const home = await readFile(join(root, 'docs', 'index.md'), 'utf8');
+    expect(home).toContain('layout: home');
+    expect(home).toContain('一句话介绍。');
+    // 一级标题不重复（hero.name 已承担站点标题）。
+    expect(home).not.toContain('# 我的项目');
+    await expect(readFile(join(root, 'README.md'), 'utf8')).resolves.toContain(
+      '# 我的项目',
+    );
+  });
+
+  it('幂等：已存在的页面跳过且内容不动', async () => {
+    const root = await makeRoot();
+    await mkdir(join(root, 'docs', 'guide'), { recursive: true });
+    await writeFile(
+      join(root, 'docs', 'guide', 'index.md'),
+      '# 自写\n',
+      'utf8',
+    );
+    const configDir = await makeTempConfig();
+    const tool = createInitTool(stubCtx(), {
+      configDir: () => configDir,
+      workspaces: fakeWorkspaces('ws-1', root),
+    });
+
+    const result = await run(tool, { root });
+    expect(result.skipped).toContain('docs/guide/index.md');
+    expect(result.files).not.toContain('docs/guide/index.md');
+    await expect(
+      readFile(join(root, 'docs', 'guide', 'index.md'), 'utf8'),
+    ).resolves.toBe('# 自写\n');
+  });
+
+  it('i18n 开启时每个语言各生成一份骨架与 sidebar', async () => {
+    const root = await makeRoot();
+    const configDir = await makeTempConfig();
+    await updateWorkspaceUnit(configDir, 'ws-1', (document) => {
+      document.i18n = { enabled: true };
+    });
+    const tool = createInitTool(stubCtx(), {
+      configDir: () => configDir,
+      workspaces: fakeWorkspaces('ws-1', root),
+    });
+
+    const result = await run(tool, { root });
+    const written = (result.files ?? []) as string[];
+    const localeKey: string | undefined = written
+      .map(
+        (file: string) =>
+          /^docs\/([a-z]{2})\/getting-started\.md$/.exec(file)?.[1],
+      )
+      .find((key: string | undefined): key is string => key !== undefined);
+    expect(localeKey).toBeDefined();
+    if (localeKey === undefined) return;
+    await expect(
+      readFile(join(root, 'docs', localeKey, 'index.md'), 'utf8'),
+    ).resolves.toContain('layout: home');
+    const config = await readFile(
+      join(root, 'docs', '.vitepress', INIT_CONFIG_FILE),
+      'utf8',
+    );
+    // 子 locale 有自己的 themeConfig（多语言目录树不混）。
+    expect(config).toMatch(
+      new RegExp(`link: '/${localeKey}/',\\s*\\n\\s*themeConfig: \\{`),
+    );
+    expect(config).toContain(`link: '/${localeKey}/guide/'`);
+  });
+});

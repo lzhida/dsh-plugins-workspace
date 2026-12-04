@@ -65,6 +65,21 @@ import {
   updateWorkspaceUnit,
   type VitePressProject,
 } from '../store.ts';
+import {
+  SCAFFOLD_PAGES,
+  parseSections,
+  renderGuideMd,
+  renderIndexMd,
+} from '../templates/pages.ts';
+import {
+  buildNav,
+  buildSidebar,
+  createNodeScaffoldFs,
+  scanDocs,
+  type NavItem,
+  type SidebarGroup,
+} from '../templates/nav.ts';
+import { composeHomeFromReadme } from '../templates/readme.ts';
 import { json, type JsonLike } from './json.ts';
 import {
   ProjectToolError,
@@ -141,6 +156,11 @@ export interface RenderLocale {
   lang: string;
   /** 导航栏翻译菜单用的入口，缺省为 `/<键>/`（官方默认）。 */
   link?: string;
+  /** 该语言的导航/侧栏；缺省继承顶层 `themeConfig`。 */
+  themeConfig?: {
+    nav?: NavItem[];
+    sidebar?: SidebarGroup[];
+  };
 }
 
 /** 生成单引号 JS 字符串字面量（与仓内 prettier `singleQuote` 一致）。 */
@@ -148,82 +168,13 @@ function quote(value: string): string {
   return `'${value.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
 }
 
-/** 生成 YAML 标量（单引号包裹 + 内部单引号翻倍，避免 description 里的冒号破坏结构）。 */
-function yamlScalar(value: string): string {
-  return `'${value.replace(/'/g, "''")}'`;
-}
-
 /**
  * 生成首页 markdown。
  *
- * 用 VitePress 的 `home` layout（官方落地页结构）：`hero` 给标题/标语/按钮，
- * `features` 给三张特性卡。文案保持中性，避免替用户决定项目定位。
- *
- * @param title 站点标题。
- * @param description 可选的项目描述，缺省用中性标语（作 hero.tagline）。
- * @returns 首页内容。
+ * 页面模板已下沉到 `templates/pages.ts`（补充卡 B 的骨架生成复用同一套模板），
+ * 这里只做 re-export，保持既有 import 路径与调用点不变。
  */
-export function renderIndexMd(title: string, description?: string): string {
-  const tagline =
-    description !== undefined && description.trim().length > 0
-      ? description.trim()
-      : '由 dsh-vitepress 生成，按需修改';
-  return `---
-layout: home
-
-hero:
-  name: ${yamlScalar(title)}
-  text: 项目文档
-  tagline: ${yamlScalar(tagline)}
-  actions:
-    - theme: brand
-      text: 开始
-      link: /guide/
-
-features:
-  - icon: 📖
-    title: 结构清晰
-    details: 内容按 guide/ 分节组织，侧栏条目在 config.mts 里一眼可查。
-  - icon: ⚡
-    title: 秒级热更新
-    details: Vite 驱动，改完 Markdown 立刻在浏览器生效。
-  - icon: 🔍
-    title: 站内搜索
-    details: 构建时生成索引，无需外部检索服务。
----
-
-## 快速开始
-
-在 \`docs/guide/index.md\` 写第一篇文档，然后运行 \`docs:dev\` 预览。
-`;
-}
-
-/**
- * 生成第一篇指南页 markdown。
- *
- * 显式写 `layout: doc`：它是默认布局，但写出来等于把「这一篇是普通文档页」
- * 这件事落在文件里，后续改成 landing 页时对照更清楚。
- *
- * @param title 站点标题（用于正文首句）。
- * @returns 指南页内容。
- */
-export function renderGuideMd(title: string): string {
-  return `---
-layout: doc
----
-
-# 开始使用
-
-${title} 的文档从这里开始。
-
-## 下一步
-
-- 在 \`docs/guide/\` 下新增 Markdown 文件，VitePress 会按路径自动路由；
-- 侧栏条目在 \`.vitepress/config.mts\` 的 \`themeConfig.sidebar\` 里登记；
-- 想改成落地页时把 frontmatter 换成 \`layout: home\`（可用 \`hero\` / \`features\`），
-  完全自定义的页面用 \`layout: page\`。
-`;
-}
+export { renderGuideMd, renderIndexMd };
 
 /**
  * 生成 VitePress 配置。
@@ -259,6 +210,12 @@ export function renderConfigMts(options: {
   favicon?: string;
   /** `package.json` 的 repository，能归一成 GitHub 地址时写入 socialLinks。 */
   repository?: string;
+  /** 顶栏导航（按文档目录推断）；缺省写空数组并留注释。 */
+  nav?: NavItem[];
+  /** 侧栏分组（按文档目录推断）；缺省写空数组并留注释。 */
+  sidebar?: SidebarGroup[];
+  /** 是否写官方内置本地搜索，缺省开。 */
+  search?: boolean;
 }): string {
   const lines: string[] = [
     "import { defineConfig } from 'vitepress';",
@@ -296,14 +253,18 @@ export function renderConfigMts(options: {
     );
   }
   const github = toGithubUrl(options.repository);
-  lines.push(
-    '  themeConfig: {',
-    "    nav: [{ text: '指南', link: '/guide/' }],",
-    '    sidebar: [',
-    "      { text: '指南', items: [{ text: '开始', link: '/guide/' }] },",
-    '    ],',
-    "    outline: { level: [2, 3], label: '本页目录' },",
-  );
+  lines.push('  themeConfig: {');
+  // nav/sidebar 由文档目录扫描推断（补充卡 B）：不再硬编码 `/guide/`，
+  // 否则用户删掉 guide/ 后顶栏就指向 404。
+  lines.push(...renderNavLines(options.nav ?? [], '    '));
+  lines.push(...renderSidebarLines(options.sidebar ?? [], '    '));
+  lines.push("    outline: { level: [2, 3], label: '本页目录' },");
+  if (options.search !== false) {
+    lines.push(
+      '    // 官方内置本地搜索：构建时生成索引，不依赖外部检索服务。',
+      "    search: { provider: 'local' },",
+    );
+  }
   lines.push(
     github === undefined
       ? '    // 填 GitHub 仓库地址后会在这里显示图标\n    socialLinks: [],'
@@ -327,7 +288,19 @@ export function renderConfigMts(options: {
       if (value.link !== undefined) {
         fields.push(`link: ${quote(value.link)}`);
       }
-      lines.push(`    ${quote(key)}: { ${fields.join(', ')} },`);
+      const localeTheme = value.themeConfig;
+      if (localeTheme === undefined) {
+        lines.push(`    ${quote(key)}: { ${fields.join(', ')} },`);
+        continue;
+      }
+      // 显式给该语言单独的 nav/sidebar（多语言各自的目录树）。
+      lines.push(`    ${quote(key)}: {`);
+      for (const field of fields) lines.push(`      ${field},`);
+      lines.push('      themeConfig: {');
+      lines.push(...renderNavLines(localeTheme.nav ?? [], '        '));
+      lines.push(...renderSidebarLines(localeTheme.sidebar ?? [], '        '));
+      lines.push('      },');
+      lines.push('    },');
     }
     lines.push('  },');
   }
@@ -336,6 +309,50 @@ export function renderConfigMts(options: {
   }
   lines.push('});', '');
   return lines.join('\n');
+}
+
+/** 渲染顶栏导航行；空则写空数组 + 一句「为什么空」的注释。 */
+function renderNavLines(nav: NavItem[], indent: string): string[] {
+  if (nav.length === 0) {
+    return [
+      `${indent}// 文档目录下还没有可推断的顶层目录：建好目录后重跑 init 会自动补 nav。`,
+      `${indent}nav: [],`,
+    ];
+  }
+  const lines = [`${indent}nav: [`];
+  for (const item of nav) {
+    lines.push(
+      `${indent}  { text: ${quote(item.text)}, link: ${quote(item.link)} },`,
+    );
+  }
+  lines.push(`${indent}],`);
+  return lines;
+}
+
+/** 渲染侧栏分组；空则写空数组 + 注释。 */
+function renderSidebarLines(sidebar: SidebarGroup[], indent: string): string[] {
+  if (sidebar.length === 0) {
+    return [
+      `${indent}// 还没有扫描到文档页：加 Markdown 文件后重跑 init 会自动补 sidebar。`,
+      `${indent}sidebar: [],`,
+    ];
+  }
+  const lines = [`${indent}sidebar: [`];
+  for (const group of sidebar) {
+    lines.push(
+      `${indent}  {`,
+      `${indent}    text: ${quote(group.text)},`,
+      `${indent}    items: [`,
+    );
+    for (const item of group.items) {
+      lines.push(
+        `${indent}      { text: ${quote(item.text)}, link: ${quote(item.link)} },`,
+      );
+    }
+    lines.push(`${indent}    ],`, `${indent}  },`);
+  }
+  lines.push(`${indent}],`);
+  return lines;
 }
 
 /**
@@ -587,6 +604,12 @@ export function createInitTool(
         description:
           'Write even when conflicts exist (default false). Destructive — only after the user explicitly agrees to overwrite.',
       },
+      sections: {
+        type: 'array',
+        items: { type: 'string' },
+        description:
+          'Doc sections to scaffold, e.g. ["getting-started","guide","reference"]. Omit for the default set (getting-started, guide, reference, api, faq, changelog). Existing directories/pages are never duplicated or overwritten.',
+      },
     },
     output: {
       schema: JSON_OUT,
@@ -600,6 +623,9 @@ export function createInitTool(
           appearance?: string;
           lastUpdated?: boolean;
           files?: string[];
+          skipped?: string[];
+          homeSource?: string;
+          homeWarnings?: string[];
           conflicts?: string[];
           registered?: boolean;
           theme?: string;
@@ -613,10 +639,21 @@ export function createInitTool(
             `已创建 VitePress 骨架：${record.root}/${record.docsRoot}`,
           );
           for (const file of record.files ?? []) lines.push(`- ${file}`);
+          for (const file of record.skipped ?? []) {
+            lines.push(`- ${file}（已存在，跳过）`);
+          }
           if (record.title !== undefined) {
             lines.push(
               `站点元数据：title=${record.title}、lang=${record.lang ?? 'en-US'}、appearance=${record.appearance ?? 'auto'}、lastUpdated=${record.lastUpdated === true ? '开' : '关'}`,
             );
+          }
+          if (record.homeSource === 'README.md') {
+            lines.push(
+              '首页来源：README.md（原文件未改动，正文已收编进 index.md）。',
+            );
+          }
+          for (const warning of record.homeWarnings ?? []) {
+            lines.push(`注意：${warning}`);
           }
         } else {
           lines.push('未创建（检测到冲突，未覆盖现有文件）：');
@@ -644,6 +681,7 @@ export function createInitTool(
         root?: unknown;
         docsRoot?: unknown;
         title?: unknown;
+        sections?: unknown;
         appearance?: unknown;
         lastUpdated?: unknown;
         titleTemplate?: unknown;
@@ -739,6 +777,14 @@ export function createInitTool(
 
       const force = argsRecord.force === true;
       const register = argsRecord.register !== false;
+      const sectionsParsed = parseSections(argsRecord.sections);
+      if (sectionsParsed.invalid.length > 0) {
+        throw new ProjectToolError(
+          'invalidInput',
+          `sections 含未知分节：${sectionsParsed.invalid.join('、')}；可用值：getting-started、guide、reference、api、changelog、faq。`,
+        );
+      }
+      const sections = sectionsParsed.sections;
 
       const configDirValue = configDir();
       const unit = await loadWorkspaceUnit(configDirValue, workspace.id, warn);
@@ -789,53 +835,142 @@ export function createInitTool(
       const files: string[] = [];
       await mkdir(vitepressDir, { recursive: true });
 
-      // index.md：已存在则保留（用户可能已经写了内容）。
+      // index.md：README 收编优先（README 是项目门面，正文不该丢），否则用模板。
+      const skipped: string[] = [];
+      const homeWarnings: string[] = [];
+      const locales = unit.i18n.enabled ? await buildLocales(root) : undefined;
+      const localeKeys =
+        locales === undefined
+          ? []
+          : Object.keys(locales).filter((key) => key !== 'root');
+      const startLink = sections.includes('getting-started')
+        ? '/getting-started'
+        : '/guide/';
       const indexPath = join(root, docsRoot, 'index.md');
-      if (!(await pathExists(indexPath))) {
-        await writeFile(
-          indexPath,
-          renderIndexMd(title, metadata.description),
-          'utf8',
-        );
+      let homeSource: 'generated' | 'README.md' = 'generated';
+      if (await pathExists(indexPath)) {
+        skipped.push(`${docsRoot}/index.md`);
+      } else {
+        const readme = await readReadme(root);
+        if (readme === null) {
+          await writeFile(
+            indexPath,
+            renderIndexMd(title, metadata.description, startLink),
+            'utf8',
+          );
+        } else {
+          const home = composeHomeFromReadme(
+            readme,
+            title,
+            metadata.description,
+          );
+          await writeFile(indexPath, home.content, 'utf8');
+          homeSource = 'README.md';
+          homeWarnings.push(...home.warnings);
+        }
         files.push(`${docsRoot}/index.md`);
       }
 
-      // guide/index.md：首页的 hero 按钮链到 /guide/，这里把落点补上，
-      // 否则首屏点「开始」直接 404（也不需要 ignoreDeadLinks 兜着）。
-      const guideDir = join(root, docsRoot, 'guide');
-      const guidePath = join(guideDir, 'index.md');
-      if (!(await pathExists(guidePath))) {
-        await mkdir(guideDir, { recursive: true });
-        await writeFile(guidePath, renderGuideMd(title), 'utf8');
-        files.push(`${docsRoot}/guide/index.md`);
+      /**
+       * 写一个骨架页：已存在就记 skipped 并跳过——幂等比「补全」重要，
+       * 用户手写的页面绝不能被重复 init 覆盖。
+       */
+      const writeSection = async (
+        page: (typeof SCAFFOLD_PAGES)[number],
+        prefix: string,
+      ): Promise<void> => {
+        const rel = prefix === '' ? page.path : `${prefix}/${page.path}`;
+        const abs = join(root, docsRoot, rel);
+        if (await pathExists(abs)) {
+          skipped.push(`${docsRoot}/${rel}`);
+          return;
+        }
+        // 子 locale 的目录本身可能还不存在，统一 recursive 兜住。
+        await mkdir(join(root, docsRoot, prefix, page.dir), {
+          recursive: true,
+        });
+        await writeFile(abs, page.render(title), 'utf8');
+        files.push(`${docsRoot}/${rel}`);
+      };
+
+      // 多页骨架：按选中的分节逐个落文件（首页已在上面处理）。
+      for (const page of SCAFFOLD_PAGES) {
+        if (page.path === 'index.md') continue;
+        if (!sections.includes(page.section)) continue;
+        await writeSection(page, '');
       }
 
-      // V2 评审 MUST-FIX：locales 只在配置里声明入口 link（如 '/en/'），
-      // 不落对应文件的话切语言就是 404。这里给每个子 locale 建入口首页与
-      // guide 镜像（内容与根 locale 的脚手架一致，供用户后续翻译替换）。
-      const locales = unit.i18n.enabled ? await buildLocales(root) : undefined;
-      if (locales !== undefined) {
-        for (const key of Object.keys(locales).filter((k) => k !== 'root')) {
-          const localeDir = join(root, docsRoot, key);
-          const localeIndexPath = join(localeDir, 'index.md');
-          if (!(await pathExists(localeIndexPath))) {
-            await mkdir(localeDir, { recursive: true });
-            await writeFile(
-              localeIndexPath,
-              renderIndexMd(title, metadata.description),
-              'utf8',
-            );
-            files.push(`${docsRoot}/${key}/index.md`);
-          }
-          const localeGuideDir = join(localeDir, 'guide');
-          const localeGuidePath = join(localeGuideDir, 'index.md');
-          if (!(await pathExists(localeGuidePath))) {
-            await mkdir(localeGuideDir, { recursive: true });
-            await writeFile(localeGuidePath, renderGuideMd(title), 'utf8');
-            files.push(`${docsRoot}/${key}/guide/index.md`);
-          }
+      // 子 locale：每个语言一份同样的骨架（内容待翻译）。只在配置里声明
+      // `/<键>/` 却不落文件的话，切语言就是 404（V2 评审 MUST-FIX）。
+      for (const key of localeKeys) {
+        // 每个语言的入口首页也要落文件（SCAFFOLD_PAGES 不含 index.md）。
+        const localeIndex = join(root, docsRoot, key, 'index.md');
+        if (await pathExists(localeIndex)) {
+          skipped.push(`${docsRoot}/${key}/index.md`);
+        } else {
+          await mkdir(join(root, docsRoot, key), { recursive: true });
+          await writeFile(
+            localeIndex,
+            renderIndexMd(title, metadata.description, startLink),
+            'utf8',
+          );
+          files.push(`${docsRoot}/${key}/index.md`);
+        }
+        for (const page of SCAFFOLD_PAGES) {
+          if (!sections.includes(page.section)) continue;
+          await writeSection(page, key);
         }
       }
+
+      // sidebar/nav 从**写盘后**的目录树推断：刚建出来的页也要进侧栏。
+      const scaffoldFs = createNodeScaffoldFs();
+      const scanned = await scanDocs(scaffoldFs, join(root, docsRoot));
+      // 子 locale 是独立站点分支，不能混进根语言的侧栏。
+      const rootPages = scanned.filter(
+        (page) =>
+          !localeKeys.some(
+            (key) => page.rel === key || page.rel.startsWith(`${key}/`),
+          ),
+      );
+      const nav = buildNav(rootPages);
+      const sidebar = buildSidebar(rootPages);
+      const localeThemeConfig: Record<
+        string,
+        { nav: NavItem[]; sidebar: SidebarGroup[] }
+      > = {};
+      for (const key of localeKeys) {
+        const pages = await scanDocs(scaffoldFs, join(root, docsRoot, key));
+        // 子 locale 的站点根是 `/<键>/`，链接要带前缀，否则点侧栏跳回根语言。
+        localeThemeConfig[key] = {
+          nav: buildNav(pages).map((item) => ({
+            ...item,
+            link: localeLink(item.link, key),
+          })),
+          sidebar: buildSidebar(pages).map((group) => ({
+            ...group,
+            items: group.items.map((item) => ({
+              ...item,
+              link: localeLink(item.link, key),
+            })),
+          })),
+        };
+      }
+      const localesWithTheme: Record<string, RenderLocale> | undefined =
+        locales === undefined
+          ? undefined
+          : Object.fromEntries(
+              Object.entries(locales).map(
+                ([key, value]): [string, RenderLocale] => {
+                  const theme = localeThemeConfig[key];
+                  return [
+                    key,
+                    theme === undefined
+                      ? value
+                      : { ...value, themeConfig: theme },
+                  ];
+                },
+              ),
+            );
 
       // config.mts：force 时才覆盖。
       if (!(await pathExists(configPath)) || force) {
@@ -858,7 +993,11 @@ export function createInitTool(
             ...(favicon === undefined ? {} : { favicon }),
             appearance,
             lastUpdated,
-            ...(locales === undefined ? {} : { locales }),
+            nav,
+            sidebar,
+            ...(localesWithTheme === undefined
+              ? {}
+              : { locales: localesWithTheme }),
           }),
           'utf8',
         );
@@ -929,8 +1068,11 @@ export function createInitTool(
         appearance,
         lastUpdated,
         files,
+        skipped,
         conflicts,
         registered,
+        homeSource,
+        homeWarnings,
         theme,
         ...(themeHint === undefined ? {} : { themeHint }),
         i18n: unit.i18n.enabled,
@@ -938,6 +1080,28 @@ export function createInitTool(
       });
     },
   });
+}
+
+/** 给子 locale 的站内链接加上 `/<键>` 前缀（`/` 本身变成 `/<键>/`）。 */
+function localeLink(link: string, key: string): string {
+  return link === '/' ? `/${key}/` : `/${key}${link}`;
+}
+
+/** 读项目根 README（常见大小写变体）；都没有则返回 null。 */
+async function readReadme(root: string): Promise<string | null> {
+  for (const name of [
+    'README.md',
+    'readme.md',
+    'Readme.md',
+    'README.markdown',
+  ]) {
+    try {
+      return await readFile(join(root, name), 'utf8');
+    } catch {
+      // 换下一个变体继续找
+    }
+  }
+  return null;
 }
 
 /** 保留既有项目上的用户自定义字段（重复 init 不该清掉 mode/docsRoot/port/customContext）。 */
