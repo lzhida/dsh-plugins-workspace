@@ -19,7 +19,7 @@
  *
  * @module dsh-vitepress/templates/pages
  */
-import { yamlScalar } from './yaml.ts';
+import { yamlPlainScalar, yamlScalar } from './yaml.ts';
 
 /** 骨架分区标识（也是 `only` 入参的合法值）。 */
 export type ScaffoldSection =
@@ -55,39 +55,118 @@ function docHeader(order: number): string {
 }
 
 /**
+ * 分区对应的站内路由（与 {@link SCAFFOLD_PAGES} 的落盘路径一致）。
+ *
+ * 路由即文件路径：`getting-started.md` → `/getting-started`，
+ * `guide/index.md` → `/guide/`。
+ *
+ * @param section 分区标识。
+ * @returns 站内链接（正斜杠）。
+ */
+export function sectionLink(section: ScaffoldSection): string {
+  switch (section) {
+    case 'getting-started':
+      return '/getting-started';
+    case 'guide':
+      return '/guide/';
+    case 'reference':
+      return '/reference/';
+    case 'api':
+      return '/api/';
+    case 'faq':
+      return '/faq';
+    case 'changelog':
+      return '/changelog';
+  }
+}
+
+/**
+ * 首页按钮落点：按**已选分区**生成，保证每个链接都有对应页面。
+ *
+ * 主按钮优先「快速开始」，其次指南，都没有就取第一个分区；次按钮优先
+ * 参考 / API / FAQ / 更新日志（与主按钮不同，避免重复）。一个分区都没选时
+ * 返回空对象——首页就不出按钮，省得写出指向未生成页面的死链。
+ *
+ * @param sections 已选分区。
+ * @returns 主/次按钮链接；都没有时对应字段缺省。
+ */
+export function resolveHomeLinks(sections: readonly ScaffoldSection[]): {
+  startLink?: string;
+  quickLink?: string;
+} {
+  const picked = sections.filter((section) =>
+    (SCAFFOLD_SECTIONS as readonly string[]).includes(section),
+  );
+  const first = picked[0];
+  if (first === undefined) return {};
+  const startLink = picked.includes('getting-started')
+    ? sectionLink('getting-started')
+    : picked.includes('guide')
+      ? sectionLink('guide')
+      : sectionLink(first);
+  const quick = (['reference', 'api', 'faq', 'changelog'] as const).find(
+    (section) => picked.includes(section) && sectionLink(section) !== startLink,
+  );
+  return {
+    startLink,
+    quickLink: quick === undefined ? undefined : sectionLink(quick),
+  };
+}
+
+/**
  * 生成首页 markdown。
  *
  * 用 VitePress 的 `home` layout（官方落地页结构）：`hero` 给标题/标语/按钮，
  * `features` 给三张特性卡。文案保持中性，避免替用户决定项目定位。
  *
+ * 按钮落点由调用方给：主按钮 `startLink`，次按钮 `quickLink`——缺省
+ * **不生成任何按钮**（写死 `/getting-started` 会在裁剪分节时留下死链，
+ * 构建直接失败）。主按钮与次按钮都没有时，hero 段里连 `actions:` 都不写。
+ *
  * @param title 站点标题。
  * @param description 可选的项目描述，缺省用中性标语（作 hero.tagline）。
- * @param startLink hero 主按钮落点，缺省 `/getting-started`。
+ * @param startLink hero 主按钮落点；缺省/空白则不出按钮。
+ * @param quickLink hero 次按钮落点，缺省不出（避免死链）。
  * @returns 首页内容。
  */
 export function renderIndexMd(
   title: string,
   description?: string,
-  startLink = '/getting-started',
+  startLink?: string,
+  quickLink?: string,
 ): string {
   const tagline =
     description !== undefined && description.trim().length > 0
       ? description.trim()
       : '由 dsh-vitepress 生成，按需修改';
+  const actions: string[] = [];
+  if (startLink !== undefined && startLink.trim().length > 0) {
+    actions.push(
+      '    - theme: brand',
+      '      text: 开始',
+      `      link: ${yamlPlainScalar(startLink)}`,
+    );
+    if (
+      quickLink !== undefined &&
+      quickLink.trim().length > 0 &&
+      quickLink !== startLink
+    ) {
+      actions.push(
+        '    - theme: alt',
+        '      text: 快速查阅',
+        `      link: ${yamlPlainScalar(quickLink)}`,
+      );
+    }
+  }
+  const actionsBlock =
+    actions.length === 0 ? '' : `\n  actions:\n${actions.join('\n')}`;
   return `---
 layout: home
 
 hero:
   name: ${yamlScalar(title)}
   text: 项目文档
-  tagline: ${yamlScalar(tagline)}
-  actions:
-    - theme: brand
-      text: 开始
-      link: ${startLink}
-    - theme: alt
-      text: 快速查阅
-      link: /reference/
+  tagline: ${yamlScalar(tagline)}${actionsBlock}
 
 features:
   - icon: 📖

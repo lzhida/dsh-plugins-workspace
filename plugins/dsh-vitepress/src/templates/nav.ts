@@ -12,8 +12,8 @@
  *   任何 locale 下结果一致，单测可锁定。
  *
  * 文件系统一律经注入的 {@link ScaffoldFs}，单测不需要真磁盘（照卡 1 detect 的
- * 注入式读接口范式）。扫描有硬边界：跳过 `.vitepress` / `public` / 隐藏目录，
- * 深度 ≤ 4、页数 ≤ 200，绝不做无界递归。
+ * 注入式读接口范式）。扫描有硬边界：跳过 `.vitepress` / `public` / `dist` /
+ * 隐藏目录，软链一律不跟随（防越界），深度 ≤ 4、页数 ≤ 200，绝不做无界递归。
  *
  * 官方参考：`/zh/reference/default-theme-config`（sidebar 支持「目录分组」数组
  * 形态）与 `/zh/guide/routing`（文件路径即路由）。
@@ -21,7 +21,17 @@
  * @module dsh-vitepress/templates/nav
  */
 import { readFile, readdir, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+
+/** 目录条目类型（`symlink` 一律不跟随，避免读出 docsRoot 之外）。 */
+export type ScaffoldEntryKind = 'file' | 'dir' | 'symlink' | 'other';
+
+/** 目录条目（非递归）。 */
+export interface ScaffoldDirEntry {
+  /** 条目名（不含路径）。 */
+  name: string;
+  /** 条目类型。 */
+  kind: ScaffoldEntryKind;
+}
 
 /** 注入式文件系统读接口（路径为正斜杠，不存在返回 null/false，不抛错）。 */
 export interface ScaffoldFs {
@@ -29,8 +39,8 @@ export interface ScaffoldFs {
   exists(path: string): Promise<boolean>;
   /** 读文本文件；不存在或不可读返回 null。 */
   readFile(path: string): Promise<string | null>;
-  /** 列目录条目名（非递归）；不存在返回 null。 */
-  readDir(path: string): Promise<string[] | null>;
+  /** 列目录条目（非递归）；不存在返回 null。 */
+  readDir(path: string): Promise<ScaffoldDirEntry[] | null>;
 }
 
 /** 基于 `node:fs/promises` 的默认实现。 */
@@ -51,9 +61,19 @@ export function createNodeScaffoldFs(): ScaffoldFs {
         return null;
       }
     },
-    readDir: async (path: string): Promise<string[] | null> => {
+    readDir: async (path: string): Promise<ScaffoldDirEntry[] | null> => {
       try {
-        return await readdir(path);
+        const entries = await readdir(path, { withFileTypes: true });
+        return entries.map((entry) => ({
+          name: entry.name,
+          kind: entry.isSymbolicLink()
+            ? 'symlink'
+            : entry.isDirectory()
+              ? 'dir'
+              : entry.isFile()
+                ? 'file'
+                : 'other',
+        }));
       } catch {
         return null;
       }
@@ -93,8 +113,8 @@ export interface NavItem {
   link: string;
 }
 
-/** 不参与路由的目录（VitePress 约定 + 依赖目录）。 */
-const SKIP_DIRS = new Set(['.vitepress', 'public', 'node_modules']);
+/** 不参与路由的目录（VitePress 约定 + 依赖目录 + 构建产物）。 */
+const SKIP_DIRS = new Set(['.vitepress', 'public', 'node_modules', 'dist']);
 
 /** 扫描深度上限（docsRoot 为第 0 层）。 */
 export const MAX_SCAN_DEPTH = 4;
@@ -156,6 +176,34 @@ function unquote(raw: string): string {
   return value;
 }
 
+/** frontmatter 块里的键行（`key: value`）；用来判断一段是不是 YAML。 */
+const YAML_KEY_LINE = /^[A-Za-z0-9_.-]+\s*:/;
+
+/**
+ * 拆出 frontmatter 块（行级解析）。
+ *
+ * 只有首行独立为 `---`、且后面有独立成行的 `---` 才算 frontmatter；空块
+ * （`---\n---`）也认。未闭合、或候选块不是 YAML 形态（正文里恰好有分隔线）
+ * → 整篇当正文，**绝不吞内容**。
+ */
+function splitFrontmatter(source: string): { body: string; block: string[] } {
+  const lines = source.split(/\r?\n/);
+  if ((lines[0] ?? '').trim() !== '---') return { body: source, block: [] };
+  for (let index = 1; index < lines.length; index += 1) {
+    if ((lines[index] ?? '').trim() !== '---') continue;
+    const block = lines.slice(1, index);
+    const looksLikeYaml = block.every(
+      (line) =>
+        line.trim().length === 0 ||
+        line.trim().startsWith('#') ||
+        YAML_KEY_LINE.test(line),
+    );
+    if (!looksLikeYaml) return { body: source, block: [] };
+    return { body: lines.slice(index + 1).join('\n'), block };
+  }
+  return { body: source, block: [] };
+}
+
 /**
  * 解析 frontmatter 里的 `title` / `order`（不做完整 YAML 解析）。
  *
@@ -166,10 +214,9 @@ export function parseFrontmatter(source: string): {
   title?: string;
   order?: number;
 } {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(source);
-  if (match === null || match[1] === undefined) return {};
+  const { block } = splitFrontmatter(source);
   const out: { title?: string; order?: number } = {};
-  for (const line of match[1].split(/\r?\n/)) {
+  for (const line of block) {
     const titleMatch = /^title:\s*(.+)$/.exec(line);
     if (titleMatch !== null && titleMatch[1] !== undefined) {
       const value = unquote(titleMatch[1]);
@@ -184,19 +231,25 @@ export function parseFrontmatter(source: string): {
   return out;
 }
 
-/** 取首个一级标题（跳过 frontmatter 与代码块）。 */
+/** 取首个一级标题（跳过 frontmatter 与代码围栏里的 `#`）。 */
 export function firstHeading(source: string): string | undefined {
-  const body = source.replace(/^---\r?\n[\s\S]*?\r?\n---/, '');
+  const { body } = splitFrontmatter(source);
+  let inFence = false;
   for (const line of body.split(/\r?\n/)) {
+    if (/^\s*(```|~~~)/.test(line)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
     const match = /^#\s+(.+?)\s*$/.exec(line);
     if (match !== null && match[1] !== undefined) return match[1].trim();
   }
   return undefined;
 }
 
-/** 文件名数字前缀（`01-intro.md` → 1）。 */
+/** 文件名数字前缀（`01-intro.md` → 1；`01.md` → 1）。 */
 export function numericPrefix(name: string): number | undefined {
-  const match = /^(\d+)[-_.\s]/.exec(name);
+  const match = /^(\d+)(?:[-_.\s]|$)/.exec(name);
   if (match === null || match[1] === undefined) return undefined;
   return Number.parseInt(match[1], 10);
 }
@@ -222,7 +275,7 @@ export function describePage(
     fm.order ??
     defaults?.order ??
     (isIndex
-      ? Number.POSITIVE_INFINITY
+      ? Number.NEGATIVE_INFINITY
       : (numericPrefix(base) ?? Number.POSITIVE_INFINITY));
   return {
     rel,
@@ -233,8 +286,22 @@ export function describePage(
   };
 }
 
+/** 把路径统一成正斜杠（注入接口约定；Windows 上 `node:fs` 同样接受）。 */
+function toPosix(path: string): string {
+  return path.replace(/\\/g, '/');
+}
+
+/** 拼出注入接口用的路径（正斜杠）。 */
+function fsPath(root: string, rel: string): string {
+  return rel === '' ? root : `${root}/${rel}`;
+}
+
 /**
  * 递归扫描 docsRoot 下的 Markdown 文件。
+ *
+ * 边界：深度 ≤ {@link MAX_SCAN_DEPTH}（路径最多 4 段）、页数 ≤
+ * {@link MAX_SCAN_PAGES}、跳过隐藏目录与 {@link SKIP_DIRS}；**软链一律不
+ * 跟随**（docsRoot 内的软链可能指向站点外，跟进去就越界了）。
  *
  * @param fs 注入的文件系统读接口。
  * @param docsRoot 文档根绝对路径。
@@ -249,22 +316,27 @@ export async function scanDocs(
   const maxDepth = options.maxDepth ?? MAX_SCAN_DEPTH;
   const maxPages = options.maxPages ?? MAX_SCAN_PAGES;
   const pages: DocPage[] = [];
+  const root = toPosix(docsRoot);
 
   const walk = async (dir: string, depth: number): Promise<void> => {
-    if (depth > maxDepth || pages.length >= maxPages) return;
-    const entries = await fs.readDir(join(docsRoot, dir));
+    if (depth >= maxDepth || pages.length >= maxPages) return;
+    const entries = await fs.readDir(fsPath(root, dir));
     if (entries === null) return;
-    for (const entry of entries.sort(byCodePoint)) {
+    const sorted = entries.slice().sort((a, b) => byCodePoint(a.name, b.name));
+    for (const entry of sorted) {
       if (pages.length >= maxPages) return;
-      if (entry.startsWith('.') || SKIP_DIRS.has(entry)) continue;
-      const rel = dir === '' ? entry : `${dir}/${entry}`;
-      if (/\.(md|markdown)$/i.test(entry)) {
-        const source = await fs.readFile(join(docsRoot, rel));
+      if (entry.name.startsWith('.') || SKIP_DIRS.has(entry.name)) continue;
+      // 软链不跟随：可能是指向 docsRoot 之外的链接，跟进去就越界了。
+      if (entry.kind === 'symlink') continue;
+      const rel = dir === '' ? entry.name : `${dir}/${entry.name}`;
+      if (entry.kind === 'file') {
+        if (!/\.(md|markdown)$/i.test(entry.name)) continue;
+        const source = await fs.readFile(fsPath(root, rel));
         pages.push(describePage(rel, source));
         continue;
       }
-      // 无扩展名的条目才可能是目录：有扩展名的当文件跳过（资源文件）。
-      if (/\.[a-z0-9]+$/i.test(entry)) continue;
+      // 其余类型（socket/设备文件等）不递归。
+      if (entry.kind !== 'dir') continue;
       await walk(rel, depth + 1);
     }
   };
@@ -325,7 +397,8 @@ export function buildSidebar(pages: DocPage[]): SidebarGroup[] {
  *
  * 只取顶层目录（首个路径段），按 {@link buildSidebar} 的分组顺序排列，
  * 最多 6 项——顶栏再多就挤成一排按钮了。根目录的散页不进 nav（首页 hero 的
- * 按钮已经指向快速开始）。
+ * 按钮已经指向快速开始）。**没有 index 入口的目录不进 nav**：否则 `/目录/`
+ * 是死链，`vitepress build` 会直接报错。
  *
  * @param pages 扫描结果。
  * @returns 导航条目。
@@ -337,7 +410,12 @@ export function buildNav(pages: DocPage[], limit = 6): NavItem[] {
     if (top === '' || dirs.includes(top)) continue;
     dirs.push(top);
   }
-  return dirs
+  const withIndex = dirs.filter((dir) =>
+    pages.some(
+      (page) => page.dir === dir && /^index\.(md|markdown)$/i.test(page.name),
+    ),
+  );
+  return withIndex
     .sort((a, b) => {
       const rankA = groupRank(a);
       const rankB = groupRank(b);

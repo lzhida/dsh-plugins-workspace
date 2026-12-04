@@ -70,6 +70,7 @@ import {
   parseSections,
   renderGuideMd,
   renderIndexMd,
+  resolveHomeLinks,
 } from '../templates/pages.ts';
 import {
   buildNav,
@@ -843,9 +844,9 @@ export function createInitTool(
         locales === undefined
           ? []
           : Object.keys(locales).filter((key) => key !== 'root');
-      const startLink = sections.includes('getting-started')
-        ? '/getting-started'
-        : '/guide/';
+      const homeLinks = resolveHomeLinks(sections);
+      const startLink = homeLinks.startLink;
+      const quickLink = homeLinks.quickLink;
       const indexPath = join(root, docsRoot, 'index.md');
       let homeSource: 'generated' | 'README.md' = 'generated';
       if (await pathExists(indexPath)) {
@@ -855,7 +856,7 @@ export function createInitTool(
         if (readme === null) {
           await writeFile(
             indexPath,
-            renderIndexMd(title, metadata.description, startLink),
+            renderIndexMd(title, metadata.description, startLink, quickLink),
             'utf8',
           );
         } else {
@@ -863,6 +864,7 @@ export function createInitTool(
             readme,
             title,
             metadata.description,
+            sections,
           );
           await writeFile(indexPath, home.content, 'utf8');
           homeSource = 'README.md';
@@ -909,9 +911,15 @@ export function createInitTool(
           skipped.push(`${docsRoot}/${key}/index.md`);
         } else {
           await mkdir(join(root, docsRoot, key), { recursive: true });
+          // 子 locale 的按钮要指向**本语言**的页面，否则点「开始」会跳回主语言。
           await writeFile(
             localeIndex,
-            renderIndexMd(title, metadata.description, startLink),
+            renderIndexMd(
+              title,
+              metadata.description,
+              startLink === undefined ? undefined : localeLink(startLink, key),
+              quickLink === undefined ? undefined : localeLink(quickLink, key),
+            ),
             'utf8',
           );
           files.push(`${docsRoot}/${key}/index.md`);

@@ -757,6 +757,71 @@ describe('dsh-vitepress', () => {
     expect(home).toContain('link: /guide/');
   });
 
+  it('sections 为空数组时首页不出按钮（没有页面可指，避免死链）', async () => {
+    const root = await makeRoot();
+    const configDir = await makeTempConfig();
+    const tool = createInitTool(stubCtx(), {
+      configDir: () => configDir,
+      workspaces: fakeWorkspaces('ws-1', root),
+    });
+
+    const result = await run(tool, { root, sections: [] });
+    expect(result.created).toBe(true);
+    expect(result.files).toContain('docs/index.md');
+    expect(result.files).not.toContain('docs/guide/index.md');
+    const home = await readFile(join(root, 'docs', 'index.md'), 'utf8');
+    expect(home).toContain('layout: home');
+    expect(home).not.toContain('actions:');
+  });
+
+  it('README 收编首页按已选分节出按钮', async () => {
+    const root = await makeRoot();
+    await writeFile(
+      join(root, 'README.md'),
+      '# 演示项目\n\n这是一个用 README 当首页的项目，按钮必须指向已生成的分节。\n',
+      'utf8',
+    );
+    const configDir = await makeTempConfig();
+    const tool = createInitTool(stubCtx(), {
+      configDir: () => configDir,
+      workspaces: fakeWorkspaces('ws-1', root),
+    });
+
+    await run(tool, { root, sections: ['guide'] });
+    const home = await readFile(join(root, 'docs', 'index.md'), 'utf8');
+    expect(home).toContain('layout: home');
+    // guide 已生成，按钮可以指向它；getting-started 未生成，绝不能出现。
+    expect(home).toContain('link: /guide/');
+    expect(home).not.toContain('link: /getting-started');
+  });
+
+  it('i18n 子语言首页按钮指向本语言的页面', async () => {
+    const root = await makeRoot();
+    const configDir = await makeTempConfig();
+    await updateWorkspaceUnit(configDir, 'ws-1', (document) => {
+      document.i18n = { enabled: true };
+    });
+    const tool = createInitTool(stubCtx(), {
+      configDir: () => configDir,
+      workspaces: fakeWorkspaces('ws-1', root),
+    });
+
+    const result = await run(tool, { root });
+    const written = (result.files ?? []) as string[];
+    const localeKey: string | undefined = written
+      .map((file: string) => /^docs\/([a-z]{2})\/index\.md$/.exec(file)?.[1])
+      .find((key: string | undefined): key is string => key !== undefined);
+    expect(localeKey).toBeDefined();
+    if (localeKey === undefined) return;
+    const localeHome = await readFile(
+      join(root, 'docs', localeKey, 'index.md'),
+      'utf8',
+    );
+    // 按钮带 /<键>/ 前缀：子语言首页不能把人带回主语言。
+    expect(localeHome).toContain(`link: /${localeKey}/getting-started`);
+    expect(localeHome).not.toContain('link: /getting-started');
+  });
+
   it('sections 含未知分节时报 invalidInput', async () => {
     const root = await makeRoot();
     const configDir = await makeTempConfig();
