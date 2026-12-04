@@ -205,6 +205,11 @@ export interface PanelRouteDeps {
   workspaces?: WorkspaceRegistryFace;
   /** webServer（宿主就绪时由 `ctx.inject(['webServer'], …)` 回调注入；测试可直接给）。 */
   webServer?: WebServerFace;
+  /**
+   * 设置写入成功后的回调（扩 3：知识桥接开关变更时就地重启 watcher/索引）。
+   * 不传则只在下次插件加载时生效。
+   */
+  onKnowledgeChanged?: (workspaceId: string) => void | Promise<void>;
 }
 
 /**
@@ -640,6 +645,17 @@ export function registerPanelRoutes(
               new Date(),
               warn,
             );
+            if (patch.knowledge !== undefined) {
+              // 开关变更后让知识桥接按新配置重建 watcher 与索引；失败不回滚
+              // 已落盘的设置，只告警（下次加载仍会按新配置生效）。
+              try {
+                await deps.onKnowledgeChanged?.(workspaceId.trim());
+              } catch (error) {
+                warn(
+                  `知识桥接重启失败（设置已保存）：${error instanceof Error ? error.message : String(error)}`,
+                );
+              }
+            }
             sendJson(res, 200, await readState(workspaceId.trim()));
           } catch (error) {
             sendJson(res, 500, {

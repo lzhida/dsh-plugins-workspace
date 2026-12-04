@@ -13,9 +13,9 @@
  *   - 卡4：+2（vitepress_detect / vitepress_init）= 6 个工具；
  *   - 补A：+1（vitepress_build）= **7 个工具**；
  *   - 扩3：+2（vitepress_wiki_search / vitepress_wiki_read）= **9（终态）**。
- *   TODO(扩3)：扩3 落地两个检索工具时 TOOL_COUNT 改为 9。四处登记（本注释、
- *   README.md、docs/bundle-architecture.md、契约测试 src/index.test.ts）必须同步，
- *   卡5 再补 docs/plugins/dsh-vitepress/index.md 这第五处。
+ *   四处登记（本注释、README.md、docs/bundle-architecture.md、契约测试
+ *   src/index.test.ts）保持同步，卡5 再补 docs/plugins/dsh-vitepress/index.md
+ *   这第五处。
  *
  * 命令数独立登记：卡4 注册 2 条面向人的斜杠命令（vitepress-theme /
  * vitepress-i18n），**不计入 TOOL_COUNT**；扩 1 追加第 3 条
@@ -24,7 +24,7 @@
  * 面板数据通道：host 半区经 `webServer.register` 暴露 4 条路由
  * （workspaces / state / settings / serve），client 半区经同源 fetch 消费。
  * `webServer` 走**惰性注入**（`ctx.inject(['webServer'], …)`，不进行级
- * inject）：webServer 缺席时子 fiber 保持 PENDING，插件照常可用（七个工具 +
+ * inject）：webServer 缺席时子 fiber 保持 PENDING，插件照常可用（九个工具 +
  * 引导 + 命令都在），只是面板拿不到数据；`workspaceRegistry` 在**每次请求
  * 时**软取（它的提供方初始化是 async，apply 期取值会拿到 undefined）。
  *
@@ -46,7 +46,15 @@ import { createServeTool, SERVE_TOOL } from './tools/serve-tool.ts';
 import { createDetectTool, DETECT_TOOL } from './tools/detect-tool.ts';
 import { createInitTool, INIT_TOOL } from './tools/init-tool.ts';
 import { createBuildTool, BUILD_TOOL } from './tools/build-tool.ts';
+import {
+  createWikiReadTool,
+  createWikiSearchTool,
+  WIKI_READ_TOOL,
+  WIKI_SEARCH_TOOL,
+} from './tools/wiki-tools.ts';
 import { createBuildManager } from './build-process.ts';
+import { createKnowledgeService } from './knowledge/service.ts';
+import { registerKnowledgeContext } from './knowledge/context.ts';
 import { registerGuideSection } from './prompt/section.ts';
 import { registerCommands } from './commands/index.ts';
 import { askUser, getUserQuestions } from './commands/ask.ts';
@@ -208,7 +216,7 @@ export const name = 'dsh-vitepress';
  *
  * 契约测试与 README 登记同一常量，避免数字漂移。
  */
-export const TOOL_COUNT = 7;
+export const TOOL_COUNT = 9;
 
 /**
  * 依赖注入：宿主工具注册面 + system-prompt 引导面。
@@ -272,8 +280,8 @@ async function collectWatchTargets(
 /**
  * 插件装配。
  *
- * 八类副作用分别登记：
- *  1. 七个工具注册（含 serve / detect / init / build）；
+ * 九类副作用分别登记：
+ *  1. 九个工具注册（含 serve / detect / init / build / wiki_search / wiki_read）；
  *  2. 引导 section 的清理；
  *  3. 斜杠命令的清理；
  *  4. 面板数据路由的清理（惰性注入子 fiber 内登记，webServer 缺席时不产生）；
@@ -281,7 +289,8 @@ async function collectWatchTargets(
  *  6. 会话结束自动更新钩子的清理（扩 1；`autoUpdate.enabled` 缺省 false，
  *     钩子装上了也零动作）；
  *  7. 配置面监听器的清理（仅 enabled 的工作区才真正启动监听）；
- *  8. 构建管理器的清理（补A；卸载时 await 终止在跑的构建进程树）。
+ *  8. 构建管理器的清理（补A；卸载时 await 终止在跑的构建进程树）；
+ *  9. 知识桥接的清理（扩 3；`knowledge.enabled` 缺省 false，关闭时零 watcher）。
  *
  * @param ctx cordis 上下文（tools 已就绪）。
  */
@@ -297,6 +306,9 @@ export function apply(ctx: Context): void {
   const manager = createServeManager({ warn });
   // 构建管理器同理：一次性构建的子进程登记在这里，卸载时整树 kill。
   const buildManager = createBuildManager();
+  // 知识桥接服务（扩 3）：wiki 工具与注入上下文共享同一份（同一索引缓存）。
+  // 总闸缺省 false → 服务不建 watcher、getIndex 返 null、注入空串。
+  const knowledgeService = createKnowledgeService({ configDir, warn });
 
   ctx.effect(() => {
     const disposers = [
@@ -307,6 +319,10 @@ export function apply(ctx: Context): void {
       ctx.tools.register(createDetectTool(ctx, { warn })),
       ctx.tools.register(createInitTool(ctx, { warn })),
       ctx.tools.register(createBuildTool(ctx, { warn, manager: buildManager })),
+      ctx.tools.register(
+        createWikiSearchTool(ctx, { knowledge: knowledgeService }),
+      ),
+      ctx.tools.register(createWikiReadTool(ctx, {})),
     ];
     console.log(
       `[${name}] registered ${disposers.length} tools: ${[
@@ -315,10 +331,39 @@ export function apply(ctx: Context): void {
         DETECT_TOOL,
         INIT_TOOL,
         BUILD_TOOL,
+        WIKI_SEARCH_TOOL,
+        WIKI_READ_TOOL,
       ].join(', ')}`,
     );
     return () => {
       for (const dispose of disposers) dispose();
+    };
+  });
+
+  // 知识桥接（扩 3）：md watcher + 上下文注入的生命周期。
+  // 总闸缺省 false → `start()` 不为任何工作区建 watcher，除一个 systemPrompt
+  // 上下文注册外零常驻副作用（该注册的 text 在关闭时恒为空串）。面板改开关后
+  // 由 `knowledgeReload()` 就地重启：`start()` 内部先 `stop()`，天然幂等。
+  let knowledgeContext: (() => void) | null = null;
+  const knowledgeReload = async (): Promise<void> => {
+    // 重启 watcher 与索引；注入上下文有 30s TTL 缓存，会在下次装配时自然刷新。
+    await knowledgeService.start();
+  };
+  ctx.effect(() => {
+    knowledgeContext = registerKnowledgeContext(ctx, {
+      configDir,
+      warn,
+      knowledge: knowledgeService,
+    });
+    void knowledgeService.start().catch((error: unknown) => {
+      warn(
+        `知识桥接启动失败：${error instanceof Error ? error.message : String(error)}`,
+      );
+    });
+    return async () => {
+      knowledgeContext?.();
+      knowledgeContext = null;
+      await knowledgeService.stop();
     };
   });
 
@@ -358,6 +403,7 @@ export function apply(ctx: Context): void {
       const disposers = registerPanelRoutes(webCtx, warn, {
         manager,
         configDir,
+        onKnowledgeChanged: knowledgeReload,
       });
       return () => {
         for (const dispose of disposers) dispose();

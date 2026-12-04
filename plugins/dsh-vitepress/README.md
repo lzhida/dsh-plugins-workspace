@@ -7,7 +7,8 @@ dsh（DeepSeek Harness）的 VitePress 文档站插件：**检测项目是否为
 > 卡 2 落按工作区隔离的配置持久化与 3 个项目工具，卡 3 落配置面监听与
 > vitepress 进程管理，卡 4 落检测/建站工具、system-prompt 引导、命令面与
 > 侧栏配置面板，扩 1 落会话结束自动更新文档（含手动命令），补A 落一次性构建
-> 闸门 `vitepress_build`，**工具数 = 7**。
+> 闸门 `vitepress_build`，补B 落多页骨架与 sidebar/nav 推断，扩 3 落知识桥接
+> （`vitepress_wiki_search` / `vitepress_wiki_read`），**工具数 = 9（终态）**。
 
 ## 状态与工具数口径
 
@@ -52,7 +53,7 @@ pnpm --filter @zhidal/dsh-vitepress run build:client
 依赖的 web 面——声明 `webServer` 会让它在 headless / CLI profile 下完全不装载。
 卡 4 定了面板数据通道后结论不变：**不**声明行级 `inject`。面板路由改走**惰性注入**
 （`ctx.inject(['webServer'], …)`）——子 fiber 在 webServer 就绪时才触发回调，
-缺席时保持 PENDING，七个工具与引导链路照常可用；这也是本仓既有做法
+缺席时保持 PENDING，九个工具与引导链路照常可用；这也是本仓既有做法
 （`plugins/dsh-llm-fallback/src/index.ts:414`、`plugins/dsh-kanban/src/index.ts:365`）。
 
 ## 检测纯函数（卡 1）
@@ -346,7 +347,7 @@ localStorage，首屏默认取列表第一个。**跨工作区隔离由 host 侧
 写入口，扩 3（知识桥接）只读不写。
 
 `webServer` 走**惰性注入**（`ctx.inject(['webServer'], …)`）：服务就绪才触发子
-fiber 并注册路由，缺席则子 fiber 保持 PENDING——面板没有路由，七个工具与引导
+fiber 并注册路由，缺席则子 fiber 保持 PENDING——面板没有路由，九个工具与引导
 链路照常可用。因此插件行**不需要** `inject: [webServer]`（行级 inject 是硬依赖，
 会让整个插件在非 web profile 下停摆）。
 
@@ -497,6 +498,45 @@ DOM）、无硬编码颜色（hex/rgb/hsl）、必须含 `--dsw-alias-`；产物
 - **不受 `enabled` 限制**：`enabled` 只管配置面监听，显式构建/清理是用户明确意图。
 - **依赖缺失**：vitepress 没装时明确报告 `dependencyMissing=true` 并给出
   `pnpm add -D vitepress`。
+
+## 知识桥接（扩 3）
+
+把工作区已登记项目的文档编译成一份**只含导航信息**的知识索引，供模型检索定位，
+并在 system-prompt 里按 token 预算注入轻量摘要。工具新增两个（工具数 7 → **9 终态**）：
+
+- **`vitepress_wiki_search`**：入参 `query`（必填）、`topK`（默认 5，正整数）、
+  `workspaceId`（可选，缺省按调用会话解析）。返回
+  `entries[{ path, title, summary, snippet, score }]`。索引只存导航，取正文请用 read。
+  排序权重 title 4 / headings 3 / keywords 2 / description 1；同分按 path 升序。
+- **`vitepress_wiki_read`**：入参 `path`（取 search 命中里的 path）、`workspaceId`。
+  返回 `{ path, content }`。读前经 `realpath` 复核，`..`、绝对路径、**符号链接逃逸**
+  一律拒绝，路径必须落在某已登记项目的 docsRoot 内。
+
+### 开关（默认全关，均在工作区单元 `knowledge` 下）
+
+| 字段                      | 默认  | 作用                                                                    |
+| ------------------------- | ----- | ----------------------------------------------------------------------- |
+| `knowledge.enabled`       | false | **总闸**。关则不建索引、不启 md watcher、不注入上下文、不导出 llms.txt  |
+| `knowledge.exportEnabled` | false | `llms.txt` / `llms-full.txt` 导出子开关；**父闸关闭时无效**             |
+| `knowledge.tokenBudget`   | 1200  | 注入 system-prompt 的 token 预算上限，超出按「最近更新 → path」整条截断 |
+
+总闸关闭时**两个工具依旧注册**（工具数不随开关漂移），只是执行后返回
+「该工作区未启用知识桥接，请在面板设置区开启」。面板改开关后经
+`onKnowledgeChanged` 就地重启 watcher 与索引，无需重载插件。
+
+### 索引与注入
+
+- 索引扫 `docsRoot` 下 `.md`/`.markdown`，排除 `.vitepress`、`node_modules`、`dist`、
+  `public`、`.git` 与隐藏目录；深度 ≤6、单项目页数 ≤500，**不跟随软链**。
+  每条 `{ path, title, description, headings, keywords, updatedAt }`，**不存正文**。
+- md watcher 只认 `.md`/`.markdown`、去抖 300ms、轮询 2000ms、越 docsRoot 不回调。
+- system-prompt 注入注册名 `vitepress:knowledge-index`、order 190、`interpolate: false`。
+  **注入能力边界**：宿主 `PromptContext.text` 是同步 provider 且 `AssembleContext`
+  不含任何工作区字段，无法在注入时判定当前会话工作区；因此**仅当恰有一个工作区**
+  启用知识桥接时才注入该区索引，0 个或多个一律注入空串（防跨区泄漏）。多工作区
+  场景下模型仍可手动调用 `vitepress_wiki_search` / `vitepress_wiki_read` 按 workspaceId 检索。
+- `llms.txt` / `llms-full.txt` 写到 docs 根，写前校验 docsRoot，已有同名文件**默认不覆盖**
+  （记入 `skipped`）。
 
 ## 开发
 

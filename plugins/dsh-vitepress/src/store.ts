@@ -37,6 +37,8 @@ import { join, posix, win32 } from 'node:path';
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write';
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths';
 
+import type { KnowledgeEntry, KnowledgeIndex } from './knowledge/types.ts';
+
 /** 插件配置目录名（`<DSH_HOME>/plugins/dsh-vitepress`）。 */
 export const PLUGIN_DIR_NAME = 'dsh-vitepress';
 
@@ -192,6 +194,13 @@ export interface WorkspaceUnit extends WorkspaceSettings {
   askedCreate: boolean;
   /** 已登记的文档站项目。 */
   projects: VitePressProject[];
+  /**
+   * 知识索引快照（扩 3）；尚未编译过为 null。
+   *
+   * 声明为可选：手构造的单元（如测试夹具）可以不带该字段；凡经
+   * {@link resolveUnit} 产出的单元恒为 `KnowledgeIndex | null`。
+   */
+  knowledgeIndex?: KnowledgeIndex | null;
 }
 
 /**
@@ -207,6 +216,8 @@ export type WorkspaceUnitDocument = WorkspaceSettingsDocument & {
   probed?: ProbedState | null;
   askedCreate?: boolean;
   projects?: VitePressProject[];
+  /** 知识索引快照（扩 3）；缺省表示尚未编译过。 */
+  knowledgeIndex?: KnowledgeIndex;
 };
 
 /** 聚合视图里的一个工作区分组。 */
@@ -481,6 +492,44 @@ export function parseSettings(raw: unknown): WorkspaceSettingsDocument {
   };
 }
 
+/** 归一化字符串数组：非数组视为缺省，非字符串项直接丢弃（宽容降级）。 */
+function asStringArray(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const items: string[] = [];
+  for (const item of value) {
+    if (typeof item === 'string') items.push(item);
+  }
+  return items;
+}
+
+/**
+ * 解析落盘的知识索引快照；结构不合法时降级为 undefined（不抛错）。
+ *
+ * 索引是纯导航缓存：坏掉的索引不应让整个单元不可读。校验口径：`entries`
+ * 必须是数组，且每条具备 `path: string` 与 `title: string`，任一条不满足即
+ * 整体降级；其余字段按宽容口径补缺省，保证消费方拿到的条目形状完整。
+ */
+function parseKnowledgeIndex(value: unknown): KnowledgeIndex | undefined {
+  if (!isRecord(value)) return undefined;
+  if (!Array.isArray(value.entries)) return undefined;
+  const entries: KnowledgeEntry[] = [];
+  for (const rawEntry of value.entries) {
+    if (!isRecord(rawEntry)) return undefined;
+    const path = asString(rawEntry.path);
+    const title = asString(rawEntry.title);
+    if (path === undefined || title === undefined) return undefined;
+    entries.push({
+      path,
+      title,
+      description: asString(rawEntry.description) ?? '',
+      headings: asStringArray(rawEntry.headings) ?? [],
+      keywords: asStringArray(rawEntry.keywords) ?? [],
+      updatedAt: asString(rawEntry.updatedAt) ?? '',
+    });
+  }
+  return { entries, scannedAt: asString(value.scannedAt) ?? '' };
+}
+
 /**
  * 把落盘文档解析成单元文档；结构不合法时返回 null。
  *
@@ -501,6 +550,7 @@ export function parseUnitDocument(
   const updatedAt = asString(raw.updatedAt);
   const askedCreate = asBoolean(raw.askedCreate);
   const probed = parseProbed(raw.probed);
+  const knowledgeIndex = parseKnowledgeIndex(raw.knowledgeIndex);
   return {
     schemaVersion: CONFIG_SCHEMA_VERSION,
     workspaceId,
@@ -509,6 +559,7 @@ export function parseUnitDocument(
     ...(askedCreate === undefined ? {} : { askedCreate }),
     probed,
     projects: parseProjects(raw.projects),
+    ...(knowledgeIndex === undefined ? {} : { knowledgeIndex }),
     ...settings,
   };
 }
@@ -593,6 +644,7 @@ export function resolveUnit(
     probed: document.probed ?? null,
     askedCreate: document.askedCreate ?? false,
     projects: document.projects ?? [],
+    knowledgeIndex: document.knowledgeIndex ?? null,
     ...settings,
   };
 }
