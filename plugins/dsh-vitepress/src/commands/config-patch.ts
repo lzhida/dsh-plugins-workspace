@@ -150,12 +150,12 @@ export function renderThemeEntry(theme: string): string {
  * 命令不该替他决定。
  *
  * @param source 原配置文本。
- * @param locales 语言表（key → label/lang）。
+ * @param locales 语言表（key → label/lang/link）。
  * @returns 补丁结果。
  */
 export function patchLocales(
   source: string,
-  locales: Record<string, { label: string; lang: string }>,
+  locales: Record<string, { label: string; lang: string; link?: string }>,
 ): ConfigPatchResult {
   if (LOCALES_RE.test(source)) {
     return {
@@ -174,9 +174,15 @@ export function patchLocales(
   }
   const lines = ['  locales: {'];
   for (const [key, value] of Object.entries(locales)) {
-    lines.push(
-      `    ${quote(key)}: { label: ${quote(value.label)}, lang: ${quote(value.lang)} },`,
-    );
+    const fields = [
+      `label: ${quote(value.label)}`,
+      `lang: ${quote(value.lang)}`,
+    ];
+    // 子 locale 显式写 link（官方缺省 `/<键>/`）：导航栏翻译菜单按它跳转。
+    if (value.link !== undefined) {
+      fields.push(`link: ${quote(value.link)}`);
+    }
+    lines.push(`    ${quote(key)}: { ${fields.join(', ')} },`);
   }
   lines.push('  },');
   const insertAt = anchor.index + anchor[0].length;
