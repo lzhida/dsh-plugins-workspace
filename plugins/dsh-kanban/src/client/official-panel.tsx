@@ -1,6 +1,12 @@
 /**
  * Register the task board as a DSH sidebar panel through the official slots.
  * The host owns panel visibility, navigation, and the sidebar row.
+ *
+ * Host contract (0.2.2-rc.5 and 0.2.3-alpha.4 alike): the slot registry is
+ * reachable as `ctx.slots` (the renderer's `SlotRegistry`) and provides both
+ * `register` (declare one entry) and `inject` (run a callback once the slot
+ * is declared). See `docs/compatibility.md` §5 for the evidence.
+ *
  * @module dsh-kanban/client/official-panel
  */
 import * as React from 'react'
@@ -28,7 +34,13 @@ export const PLUGIN_ROW_CONFIG_KEYS = [
   '@zhidal/dsh-kanban#dsh-kanban',
 ] as const
 
-/** Narrow face of the ctx.slots service used here. */
+/**
+ * Narrow face of the ctx.slots service used here.
+ *
+ * `register` declares one entry into a slot; `inject` runs a callback once
+ * the slot itself is declared — the host rejects an entry whose slot is not
+ * declared yet (`slot "<name>" is not declared`).
+ */
 interface SlotsServiceFace {
   inject(key: string, callback: () => unknown): () => void
   register(options: Record<string, unknown>, component: (props: never) => React.ReactNode): () => void
@@ -39,13 +51,84 @@ interface LayoutServiceFace {
   selectPanel(panelId: null): void
 }
 
-/** Effect-hook face the runner provides on the client context. */
+/**
+ * Effect-hook face the runner provides on the client context.
+ *
+ * `slots` is the DSH 0.2.3-alpha.4 shape (the renderer publishes the slot
+ * registry as a context property); `get` is the cordis service lookup that
+ * every supported host also answers.
+ */
 export interface MountContextFace {
   get?(name: string): unknown
+  slots?: unknown
 }
 
 /** Row order among the global panel rows (插件 sits at 0; ours follows). */
 const PANEL_ROW_ORDER = 10
+
+// ---------------------------------------------------------- slot registry
+
+/** Type guard for the host slot registry (both `register` and `inject`). */
+function isSlotsService(value: unknown): value is SlotsServiceFace {
+  if (typeof value !== 'object' || value === null) return false
+  const candidate = value as { inject?: unknown; register?: unknown }
+  return typeof candidate.inject === 'function' && typeof candidate.register === 'function'
+}
+
+/**
+ * Locate the host slot registry.
+ *
+ * DSH 0.2.3-alpha.4 publishes the registry as `ctx.slots` — the access path
+ * the host's own plugin manager uses — while every supported host also
+ * answers the cordis service lookup `ctx.get('slots')`. Prefer the property,
+ * fall back to the lookup. Both reads are guarded: a host that never
+ * declares the service must surface as "service missing", not as a crash
+ * inside the plugin.
+ */
+function resolveSlotsService(ctx: MountContextFace): SlotsServiceFace | undefined {
+  const candidates: unknown[] = []
+  try {
+    candidates.push(ctx.slots)
+  } catch {
+    // A context whose service is still pending throws on property access.
+  }
+  try {
+    candidates.push(ctx.get?.('slots'))
+  } catch {
+    // Same for a throwing service lookup.
+  }
+  for (const candidate of candidates) {
+    if (isSlotsService(candidate)) return candidate
+  }
+  return undefined
+}
+
+/**
+ * Declare one slot entry, waiting for the host's own declaration first.
+ *
+ * The host only accepts an entry whose slot is already declared and throws
+ * `slot "<name>" is not declared (a parent entry's children table must
+ * declare it)` otherwise. Two of our four slots are declared by other
+ * components: `plugins.row.config` is a child of the plugin manager's own
+ * `main` entry, and the shell slots come from the layout/sidebar packages —
+ * none of which is guaranteed to be applied before this plugin loads.
+ *
+ * `inject` is the host's waiting primitive: the callback runs once the slot
+ * is declared. The host's own plugin manager registers its panels exactly
+ * this way on both runtimes —
+ *
+ *     yield ctx.slots.inject('main', () => ctx.slots.register({ ... }, Page))
+ *
+ * so the wrapper stays; registering directly would race the declarations.
+ */
+function registerSlot(
+  slots: SlotsServiceFace,
+  key: string,
+  options: Record<string, unknown>,
+  component: (props: never) => React.ReactNode,
+): () => void {
+  return slots.inject(key, () => slots.register(options, component))
+}
 // ------------------------------------------------------------------ page
 
 /** Build the board page; the host renderer owns its React root. */
@@ -151,9 +234,12 @@ function makePanelIcon(controller: BoardController): (props: { size?: number } &
 
 // ------------------------------------------------------------------ mount
 
-/** Register both panel slots; their service handles declarations that arrive later. */
+/**
+ * Register the board's four slot entries: the sidebar panel row, the panel
+ * page, the conversation view tab and the plugin detail page.
+ */
 export function mountBoardPanel(ctx: MountContextFace, controller: BoardController): () => void {
-  const slots = ctx.get?.('slots') as SlotsServiceFace | undefined
+  const slots = resolveSlotsService(ctx)
   if (slots === undefined) throw new Error('dsh-kanban requires the DSH panel service (DSH 0.1.7+)')
   const disposers: Array<() => void> = []
   const dispose = () => { for (const cleanup of disposers.splice(0).reverse()) cleanup() }
@@ -162,18 +248,18 @@ export function mountBoardPanel(ctx: MountContextFace, controller: BoardControll
     controller.installCloseRequester(() => { layout?.selectPanel(null) })
     disposers.push(() => { controller.installCloseRequester(undefined) })
     const page = makeBoardPage(controller) as unknown as (props: never) => React.ReactNode
-    disposers.push(slots.inject('main', () => slots.register(
-      { name: 'main', key: OFFICIAL_PANEL_ID }, page,
-    )))
+    disposers.push(registerSlot(
+      slots, 'main', { name: 'main', key: OFFICIAL_PANEL_ID }, page,
+    ))
     const icon = makePanelIcon(controller) as unknown as (props: never) => React.ReactNode
-    disposers.push(slots.inject('sidebar.panellist', () => slots.register(
-      { name: 'sidebar.panellist', id: OFFICIAL_PANEL_ID, order: PANEL_ROW_ORDER, label: () => translate('shared.entry.label') }, icon,
-    )))
+    disposers.push(registerSlot(
+      slots, 'sidebar.panellist', { name: 'sidebar.panellist', id: OFFICIAL_PANEL_ID, order: PANEL_ROW_ORDER, label: () => translate('shared.entry.label') }, icon,
+    ))
     // The same board as a conversation view tab, scoped to the session's
     // workspace. The host injects the session id into the view props.
     const sessionView = makeSessionBoardView(controller) as unknown as (props: never) => React.ReactNode
-    disposers.push(slots.inject('conversation.view', () => slots.register(
-      {
+    disposers.push(registerSlot(
+      slots, 'conversation.view', {
         name: 'conversation.view',
         id: SESSION_BOARD_VIEW_ID,
         order: SESSION_BOARD_VIEW_ORDER,
@@ -181,7 +267,7 @@ export function mountBoardPanel(ctx: MountContextFace, controller: BoardControll
         inject: (sessionId: string) => ({ sessionId }),
       },
       sessionView,
-    )))
+    ))
     // The board settings live on the plugin detail page (the board modal is
     // gone): the host renders this keyed slot inside the row's detail page.
     // One registration per installation shape — the host looks the row up by
@@ -191,9 +277,9 @@ export function mountBoardPanel(ctx: MountContextFace, controller: BoardControll
     // installation shape would collide on the same child name.
     const settingsView = PluginSettingsView as unknown as (props: never) => React.ReactNode
     for (const key of PLUGIN_ROW_CONFIG_KEYS) {
-      disposers.push(slots.inject('plugins.row.config', () => slots.register(
-        { name: 'plugins.row.config', key }, settingsView,
-      )))
+      disposers.push(registerSlot(
+        slots, 'plugins.row.config', { name: 'plugins.row.config', key }, settingsView,
+      ))
     }
   } catch (error) {
     dispose()

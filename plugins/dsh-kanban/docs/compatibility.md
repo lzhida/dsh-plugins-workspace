@@ -5,7 +5,7 @@
 - **核验基线**：rc.5（本机已安装 `@deepseek-ai/dsh-tools@0.2.2-rc.5`，解包件
   `.agents/tmp/dsh023old/package/`）与 alpha（`0.2.3-alpha.4` 解包件
   `.agents/tmp/dsh023/pkg-deepseek-ai-dsh-tools-0.2.3-alpha.4/package/`）。
-- **核验日期**：2026-12-07（宿主契约系列 3/3 卡）。
+- **核验日期**：2026-12-07（宿主契约系列 3/3 卡、客户端运行时系列 3/3 卡）。
 - **口径**：只登记「宿主契约变化是否要求本插件改码」的结论与证据；代码改动另见各卡。
 
 ## 0. 结论速览
@@ -19,6 +19,7 @@
 | `exec.parent`                 | `ToolExecutionToken`                       | `ToolCallParent { token, environment }`                 | 否：全仓不读 `exec.parent`          |
 | cordis `ctx.emit` 错误语义    | cordis 4.1.0                               | 4.2.0-alpha.3：全量跑、AggregateError、分发中注销即跳过 | 否：不依赖旧快照语义                |
 | 工具失败的模型可见文本        | `Error: ${message}`                        | 完全一致                                                | 否：本地校验消息形状两版同          |
+| 客户端插槽注册                | `ctx.get('slots')` → `register` / `inject` | `ctx.slots`（SlotRegistry），`register` / `inject` 同形 | 否：保留 `inject` 等待语义（见 §5） |
 
 ## 1. 工具取消语义（`exec.signal` / `timeoutMs`）
 
@@ -133,7 +134,84 @@ const events: EventsFace = {
 回归**。若要收敛前缀，需改动 vendored 垫片的消息形状，须按
 `docs/local-changes.md` 的登记流程留痕。
 
-## 5. 跟版要点
+## 5. 客户端插槽注册契约（`ctx.slots` / `SlotRegistry`）
+
+### 5.1 注册表的形状
+
+alpha 的客户端运行时把插槽注册表作为**上下文属性**发布：`ctx.slots` 就是渲染进程持有的
+`SlotRegistry`（alpha `pkg-client-ui-renderer/package/src/client/index.ts:42-56` 的
+`declare module '@deepseek-ai/cordis'` 增补 `slots: SlotRegistry`）。该注册表**同时**
+提供两个方法：
+
+- `register(options, component)`——向一个**已声明**的槽位登记一条条目；
+- `inject(key, callback)`——宿主的「等待声明」原语：槽位已声明则同步执行回调，否则等
+  该槽位的声明提交后再执行（alpha
+  `pkg-client-ui-renderer/package/src/client/registry.ts:228`；rc.5 同形于
+  `rc5-dsh-client-ui-renderer/src/client/registry.ts:209`）。
+
+注册表在 `super(ctx, 'slots')` 构造时把自己 provide 成名为 `slots` 的 cordis 服务
+（alpha `registry.ts:179`），所以 `ctx.get('slots')` 在两版都能取到同一个实例——本插件
+因此同时认这两条取值路径（先属性、后服务查找）。
+
+### 5.2 为什么注册必须保留 `inject` 包装
+
+`SlotCore.register` 对**未声明**的槽位直接抛错：
+
+```
+slot "<name>" is not declared (a parent entry's children table must declare it)
+```
+
+（alpha `pkg-client-ui-slots/package/src/client/index.ts:1270-1272`；rc.5
+`rc5-dsh-client-ui-slots/src/index.ts:1269`。）本插件的四个槽位**全部**由别的包声明：
+`plugins.row.config` 是插件管理器自己 `main` 条目 `children` 表里的子槽位（alpha
+`dsh-client-ui-plugin-manager/src/client/index.ts:154`），只有那条 `main` 登记提交之后
+它才存在；`main` / `sidebar.panellist` / `conversation.view` 分别由布局、侧栏、会话包
+声明。插件客户端半区 apply 时这些声明未必已经提交——直接 `register` 会抛错，把整个
+客户端半区带下去。
+
+宿主自己的插件管理器在两版上都是 `inject` 包 `register`：
+
+```ts
+yield ctx.slots.inject('main', function* () {
+  yield ctx.slots.register({ name: 'main', key: PANEL_ID, ... }, PluginManagerPage)
+})
+```
+
+（alpha `dsh-client-ui-plugin-manager/src/client/index.ts:127,134,178,186`。）⇒ **保留
+`inject` 才是官方写法**；「旧的独立 `slots.inject` 已不存在、应改成直接 `register`」
+的前提在 alpha.4 上不成立（卡面原描述如此，已按实证纠正，见
+`docs/local-changes.md` 客户端运行时 3/3 张卡）。
+
+### 5.3 四个槽位键在 alpha 的 SlotMap 里仍存在
+
+| 槽位键               | 形态           | 声明位置                                                                                |
+| -------------------- | -------------- | --------------------------------------------------------------------------------------- |
+| `main`               | keyed / root   | `dsh-client-ui-layout/src/client/index.ts:75`                                           |
+| `sidebar.panellist`  | list / root    | `dsh-client-ui-sidebar` 0.2.3-alpha.4 `package/lib/types/client/contract/slots.d.ts:77` |
+| `conversation.view`  | list / session | `dsh-client-ui-conversation/src/client/contract/slots.ts:289`                           |
+| `plugins.row.config` | keyed / root   | `dsh-client-ui-plugin-manager/src/client/slot-contract.ts:180`                          |
+
+（rc.5 对照：`rc5-ui-conversation/src/client/apply.ts:399`。）
+
+### 5.4 label 形态与 `inject` 工厂的参数
+
+- `SlotLabel = string | (() => string)`（alpha
+  `pkg-client-ui-slots/package/src/client/index.ts:801`），宿主用 `resolveSlotLabel`
+  （同文件 :926）取文案——函数形态会被调用。本插件两处 `label: () => translate(...)`
+  正是函数形态，两版都合法。
+- `conversation.view` 是 session 作用域的 list 槽位，其 `InjectParams`（alpha
+  `pkg-client-ui-slots/package/src/client/index.ts:658-665`）只有会话 id 一个入参，
+  运行时由 `runInject` 以绑定键（会话 id）作第一实参调用（alpha
+  `pkg-client-ui-renderer/package/src/client/scoped-slots.tsx:194-207`）。本插件的
+  `inject: (sessionId: string) => ({ sessionId })` 与之吻合——会话 id **不**来自 owner
+  props（alpha 的 `SessionStandardProps` 只有 `useConversation` / `useInput` /
+  `inputActions`，`ConvViewOwnerProps` 也没有会话 id 字段）。
+
+结论：**无需改注册语义**，但要把「`inject` 不可去」这一条钉进代码与留痕
+（`src/client/official-panel.tsx` 的 `registerSlot` / `resolveSlotsService`，以及
+`src/client/official-panel-host-contract.test.tsx` 的契约用例）。
+
+## 6. 跟版要点
 
 1. 宿主若给 `ToolDefinition` 增加**必填**成员，两个插件包的镜像类型与各自的
    `tool-contract.test.ts` 双版本转写需同步更新（该闸门会在宿主升级时直接报错）；
