@@ -107,6 +107,41 @@ describe('dsh-kanban（vendored）包契约', () => {
     expect(source).not.toContain('react-dom.production');
   });
 
+  it('React 运行时与类型停在 19 线（宿主 alpha.2 起不再支持 React 18）', () => {
+    const dev = pkg.devDependencies ?? {};
+    const major = (range: string | undefined): string | undefined =>
+      range?.match(/(\d+)/)?.[1];
+    expect(major(dev.react), 'react 必须停在 19 线').toBe('19');
+    expect(major(dev['react-dom']), 'react-dom 必须停在 19 线').toBe('19');
+    expect(major(dev['@types/react']), '@types/react 必须停在 19 线').toBe(
+      '19',
+    );
+    expect(
+      major(dev['@types/react-dom']),
+      '@types/react-dom 必须停在 19 线',
+    ).toBe('19');
+    expect(
+      major(dev['@testing-library/react']),
+      '@testing-library/react 必须停在 16 线（v16 起支持 React 19）',
+    ).toBe('16');
+  });
+
+  it('浏览器半区把 react-dom/client 交回宿主（React 19 客户端入口不得内联）', () => {
+    const source = readFileSync(distClient, 'utf8');
+    // 产物里若出现 react-dom/client，只能以外部 require 形式出现（不得内联第二份 react-dom）
+    for (const hit of source.matchAll(/react-dom\/client/g)) {
+      const at = hit.index ?? 0;
+      const around = source.slice(Math.max(0, at - 40), at + 40);
+      expect(around).toContain('require("react-dom/client")');
+    }
+    // 构建脚本的浏览器半区 external 清单必须显式列出 react-dom/client
+    const script = readFileSync(
+      fileURLToPath(new URL('scripts/build.ts', pkgRoot)),
+      'utf8',
+    );
+    expect(script).toContain("'react-dom/client'");
+  });
+
   it('浏览器半区带 __ModuleLoader__ 注册壳且 id 与包名一致', () => {
     const source = readFileSync(distClient, 'utf8');
     expect(source).toContain('__ModuleLoader__.load');

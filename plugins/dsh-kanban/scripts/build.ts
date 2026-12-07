@@ -12,9 +12,10 @@
  *   - 宿主半区的 @deepseek-ai/* 全部是 `import type`，编译期擦除 → 构建
  *     产物零运行时 @deepseek-ai 引用（断言 3 守住这条纪律：写错成值导入会
  *     在安装侧把宿主包顶替掉）。
- *   - react / react-dom / react/jsx-runtime 在浏览器半区保持 external：
- *     宿主平台的 seed 表提供它们，打包第二份 React 会让 hooks 跨副本调用
- *     而崩（断言 4、5 守住）。
+ *   - react / react-dom / react-dom/client / react/jsx-runtime 在浏览器半区保持
+ *     external：宿主平台的 seed 表提供它们，打包第二份 React 会让 hooks 跨副本调用
+ *     而崩（断言 4、5 守住）。React 19 起客户端入口在 react-dom/client（createRoot
+ *     一侧），一并 external 防止它被内联进产物。
  *   - 浏览器半区必须包进 factory 闭包：CJS 入口模块体在产物顶层执行
  *     （顶层 require("react")），而宿主以 classic script 加载组合产物——
  *     顶层没有 require（见 plugins/dsh-anytype/scripts/build-client.ts）。
@@ -164,7 +165,7 @@ await build({
   minify: true,
   sourcemap: true,
   jsx: 'automatic',
-  external: ['react', 'react-dom', 'react/jsx-runtime'],
+  external: ['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime'],
   outfile: distClient,
   banner: {
     js:
