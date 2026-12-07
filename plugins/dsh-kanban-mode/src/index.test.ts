@@ -21,7 +21,7 @@ describe('dsh-kanban-mode 插件入口', () => {
     await apply({
       agentPresets: { register: vi.fn().mockResolvedValue(undefined) },
       skills: { register: vi.fn().mockResolvedValue(undefined) },
-      tools: { register: vi.fn() },
+      tools: { register: vi.fn(() => () => {}) },
     });
     expect(
       log.mock.calls.some((call) => String(call[0]).startsWith(`[${name}] `)),
@@ -35,7 +35,7 @@ describe('dsh-kanban-mode 插件入口', () => {
     await apply({
       agentPresets: { register },
       skills: { register: vi.fn().mockResolvedValue(undefined) },
-      tools: { register: vi.fn() },
+      tools: { register: vi.fn(() => () => {}) },
     });
     expect(register).toHaveBeenCalledTimes(1);
     const definition = register.mock.calls[0]![0] as {
@@ -53,7 +53,9 @@ describe('dsh-kanban-mode 插件入口', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const registerPreset = vi.fn().mockResolvedValue(undefined);
     const registerSkill = vi.fn().mockResolvedValue(undefined);
-    const registerTool = vi.fn();
+    const registerTool = vi.fn<(tool: { name: string }) => () => void>(
+      () => () => {},
+    );
     await apply({
       agentPresets: { register: registerPreset },
       skills: { register: registerSkill },
@@ -85,7 +87,7 @@ describe('dsh-kanban-mode 插件入口', () => {
     await apply({
       agentPresets: { register: vi.fn().mockResolvedValue(undefined) },
       skills: { register: vi.fn().mockResolvedValue(undefined) },
-      tools: { register: vi.fn() },
+      tools: { register: vi.fn(() => () => {}) },
     });
     expect(
       log.mock.calls.some((call) =>
@@ -94,11 +96,38 @@ describe('dsh-kanban-mode 插件入口', () => {
     ).toBe(true);
   });
 
+  it('插件卸载的清理函数会注销已注册的看板模式工具', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const disposed: string[] = [];
+    const cleanups: Array<() => void> = [];
+    await apply({
+      agentPresets: { register: vi.fn().mockResolvedValue(undefined) },
+      skills: { register: vi.fn().mockResolvedValue(undefined) },
+      tools: {
+        register: vi.fn((tool: { name: string }) => () => {
+          disposed.push(tool.name);
+        }),
+      },
+      effect: (fn: () => (() => void) | void) => {
+        const cleanup = fn();
+        if (typeof cleanup === 'function') cleanups.push(cleanup);
+      },
+    });
+    // 注册期只注册不注销。
+    expect(disposed).toEqual([]);
+    // 卸载期（cordis 调用 effect 注册的清理函数）逐个注销已注册工具。
+    for (const cleanup of cleanups) cleanup();
+    expect(disposed.sort()).toEqual([...KANBAN_TOOL_NAMES].sort());
+  });
+
   it('agentPresets 服务缺失时预设跳过但 skill 与工具照常注册', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'log').mockImplementation(() => {});
     const registerSkill = vi.fn().mockResolvedValue(undefined);
-    const registerTool = vi.fn();
+    const registerTool = vi.fn<(tool: { name: string }) => () => void>(
+      () => () => {},
+    );
     await expect(
       apply({
         skills: { register: registerSkill },
@@ -115,7 +144,9 @@ describe('dsh-kanban-mode 插件入口', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'log').mockImplementation(() => {});
     const registerPreset = vi.fn().mockResolvedValue(undefined);
-    const registerTool = vi.fn();
+    const registerTool = vi.fn<(tool: { name: string }) => () => void>(
+      () => () => {},
+    );
     await expect(
       apply({
         agentPresets: { register: registerPreset },
@@ -162,7 +193,9 @@ describe('dsh-kanban-mode 插件入口', () => {
       .fn()
       .mockRejectedValue(new Error('Duplicate agent preset: kanban-mode'));
     const registerSkill = vi.fn().mockResolvedValue(undefined);
-    const registerTool = vi.fn();
+    const registerTool = vi.fn<(tool: { name: string }) => () => void>(
+      () => () => {},
+    );
     await expect(
       apply({
         agentPresets: { register: registerPreset },

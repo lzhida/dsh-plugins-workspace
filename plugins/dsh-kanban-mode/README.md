@@ -80,6 +80,8 @@ skill，看板模式预设会话无需额外配置即可获得建卡方法论：
 工具规格（name/description/参数 schema/output.render/execute）照 vendored sdk 垫片机制
 在本包结构兼容重实现（见 [docs/upstream-alignment.md](docs/upstream-alignment.md)），
 宿主 registry 拿到的 ToolDefinition 与基座看板工具族（`kanban_*`）同形。
+四个工具在插件卸载时经 `ctx.effect` 逐个注销（宿主 `register` 返回的 disposer），
+热重载后不会残留重名定义。
 
 ### kanban_ready_cards（只读）
 

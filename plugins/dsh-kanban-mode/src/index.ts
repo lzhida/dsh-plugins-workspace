@@ -101,7 +101,11 @@ export async function apply(ctx: KanbanModeContext): Promise<void> {
   await registerKanbanTaskCreateSkill(ctx);
   // 看板模式三工具注册：独立于预设 / skill 注册成败；工具 execute 时才
   // 惰性软读取 dsh-kanban 板服务，注册期不解析（见 tools/board-contract.ts）。
-  registerKanbanTools(ctx);
+  // 注销挂 ctx.effect：插件卸载时逐个注销已注册工具，避免 hot-reload 后同
+  // scope 重名触发宿主 ToolCompositionError（宿主 register 返回的 disposer
+  // 由注册入口收集，见 tools/register.ts）。
+  const disposeTools = registerKanbanTools(ctx);
+  ctx.effect?.(() => disposeTools);
   // 验收联动 watcher：任务状态「进入」done → 自动收割；「进入」canceled →
   // 自动丢弃。板服务在轮询时软读取（注册期不解析），服务缺席时静默降级。
   startHarvestWatcher(ctx);

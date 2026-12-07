@@ -58,3 +58,29 @@ render(args, value): [{type:'text', text}], execute } }`；
 板服务的读取方式照 `plugins/dsh-anytype/src/entries/wiki.ts:114` 的跨插件软依赖先例：
 `ctx.get('dsh-kanban') as BoardServiceContract | undefined`，不声明 inject、invoke 时
 惰性解析；缺失时转可操作错误而不崩宿主。
+
+## 4. 宿主 ToolDefinition 契约对齐与 disposer 注销（DSH 0.2.3-alpha 兼容）
+
+- **背景**：DSH 0.2.3-alpha.4 的 `tools.register` 签名是 `register(tool: ToolDefinition):
+() => void`，且 `ToolDefinition` 的必填成员是 `name` / `description` /
+  `parameters` / `output: ToolOutputDefinition`（`schema: JsonSchemaNode` +
+  `render(args, value): ContentBlock[]`）/ `execute(args, exec): Promise<unknown>`；
+  rc.5 的必填成员与之完全一致（差异全在可选成员上）。
+- **落点一**：`src/tools/define-tool.ts` 的 `ToolDefinition` 改成宿主形状（非泛型），
+  并补齐宿主契约镜像类型 `JsonSchemaScalar` / `JsonValue` / `JsonSchemaType` /
+  `JsonSchemaNode` / `ToolTextBlock`。镜像写成 type alias 而非 interface：宿主
+  `ToolSchema.parameters` 是 `Record<string, unknown>`，interface 无隐式索引签名、
+  赋不过去。镜像刻意不 `import type` 宿主包（发布产物零运行时 `@deepseek-ai`
+  引用，且不牵动 lock 文件），双版本忠实性由单测闸门守住。
+- **落点二**：`src/tools/register.ts` 的 `ToolsService.register` 收紧为宿主签名并
+  **保存返回的 disposer**；`registerKanbanTools` 返回「注销全部已注册工具」的清理
+  函数，由 `src/index.ts` 挂进 `ctx.effect`——插件卸载时逐个注销，避免 hot-reload
+  后同 scope 重名触发宿主 `ToolCompositionError`（此前本包直接丢弃 disposer）。
+- **对齐断言**：`src/tools/tool-contract.test.ts` 把 rc.5 与 alpha 0.2.3-alpha.4 的
+  `ToolDefinition` / `ToolOutputDefinition` / `JsonSchemaNode` / `TextBlock` /
+  `ContentBlock` **各自独立转写**（注释标注真实 `.d.ts` 来源行号），编译期断言同一
+  批工具定义可同时赋给两个版本——宿主升级时该闸门会直接报错。运行层另断言四工具
+  的必填成员齐全、`output.schema` 为注记-only、render 产文本块、execute 预校验
+  抛 `invalid arguments`。
+- **跟版注意**：宿主若调整 `ToolDefinition` 的必填成员或 `register` 返回值契约，
+  本包镜像与 `register.ts` 需同步，`tool-contract.test.ts` 的双版本转写需更新。
