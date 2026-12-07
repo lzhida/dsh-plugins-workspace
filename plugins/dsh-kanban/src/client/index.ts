@@ -1,7 +1,8 @@
 /**
  * Browser half entry for dsh-kanban: wires the route client and the
- * board controller, exposes the model catalog (via the runtime's llm.models
- * RPC when available), and registers the official board panel.
+ * board controller, exposes the model catalog (via the host's models Remote
+ * namespace when available, with the legacy faces as fallback), and registers
+ * the official board panel.
  *
  * Failure policy: panel registration problems are logged, never thrown — the web
  * shell fails the whole boot when a plugin apply throws.
@@ -14,6 +15,7 @@ import { createClient } from './api.ts'
 import { setBoardController } from './board-controller.ts'
 import { BoardController } from './controller.ts'
 import { disposeI18n, initI18n } from './i18n/runtime.ts'
+import { createModelCatalogLoader } from './model-catalog.ts'
 import { injectStyles } from './styles.ts'
 import { mountBoardPanel } from './official-panel.tsx'
 import { createSessionJumper, type SessionsServiceFace, type UiWorkspaceFace, type WorkspacesServiceFace } from './session-jump.ts'
@@ -80,132 +82,11 @@ export function apply(ctx: ClientContextFace): void {
     // controller (one ledger state, one SSE stream).
     setBoardController(controller)
 
-    // Model catalog for the composer (0.5.5): multi-tier discovery
-    // 1. DSH ui-model-selection service: ctx.get('modelDirectories')?.catalog?.load()
-    // 2. DSH Remote RPC: ctx.get('remote')?.session?.modelCatalog()
-    // 3. Legacy connection.api face if present
-    // 4. Taskboard host endpoint: /dsh-kanban/model-catalog
-    type CatalogRow = {
-      provider: string
-      model: string
-      name?: string
-      description?: string
-      reasoning?: {
-        efforts: Array<{ id: string; name: string; description?: string }>
-        defaultEffort?: string
-      }
-    }
-    controller.installModelCatalog(async (): Promise<CatalogRow[]> => {
-      // 1. DSH ui-model-selection service
-      try {
-        const modelDirs = (ctx.get?.('modelDirectories') ?? (ctx as Record<string, unknown>).modelDirectories) as {
-          catalog?: { load: () => Promise<{ groups: Array<{ id: string; name: string; models: Array<{ id: string; name?: string; description?: string; reasoning?: { efforts: Array<{ id: string; name: string; description?: string }>; defaultEffort?: string } }> }> }> }
-        } | undefined
-        if (modelDirs?.catalog?.load !== undefined) {
-          const res = await modelDirs.catalog.load()
-          if (res?.groups !== undefined && res.groups.length > 0) {
-            const out: CatalogRow[] = []
-            for (const group of res.groups) {
-              for (const model of group.models) {
-                out.push({
-                  provider: group.id,
-                  model: model.id,
-                  name: model.name,
-                  ...(model.description !== undefined ? { description: model.description } : {}),
-                  ...(model.reasoning !== undefined ? { reasoning: model.reasoning } : {}),
-                })
-              }
-            }
-            if (out.length > 0) return out
-          }
-        }
-      } catch { /* try next */ }
-
-      // 2. DSH Remote RPC
-      try {
-        const remote = (ctx.get?.('remote') ?? (ctx as Record<string, unknown>).remote) as {
-          session?: { modelCatalog: () => Promise<{ ok: boolean; value?: { groups: Array<{ id: string; name: string; models: Array<{ id: string; name?: string; description?: string; reasoning?: { efforts: Array<{ id: string; name: string; description?: string }>; defaultEffort?: string } }> }> } }> }
-          llm?: { models: (payload: Record<string, never>) => Promise<{ result: { ok: true; value: { groups: Array<{ id: string; name: string; models: Array<{ id: string; name?: string; description?: string; reasoning?: { efforts: Array<{ id: string; name: string; description?: string }>; defaultEffort?: string } }> }> } } | { ok: false } }> }
-        } | undefined
-
-        if (remote?.session?.modelCatalog !== undefined) {
-          const res = await remote.session.modelCatalog()
-          if (res.ok && res.value?.groups !== undefined && res.value.groups.length > 0) {
-            const out: CatalogRow[] = []
-            for (const group of res.value.groups) {
-              for (const model of group.models) {
-                out.push({
-                  provider: group.id,
-                  model: model.id,
-                  name: model.name,
-                  ...(model.description !== undefined ? { description: model.description } : {}),
-                  ...(model.reasoning !== undefined ? { reasoning: model.reasoning } : {}),
-                })
-              }
-            }
-            if (out.length > 0) return out
-          }
-        }
-
-        if (remote?.llm?.models !== undefined) {
-          const res = await remote.llm.models({})
-          if (res.result.ok && res.result.value?.groups !== undefined && res.result.value.groups.length > 0) {
-            const out: CatalogRow[] = []
-            for (const group of res.result.value.groups) {
-              for (const model of group.models) {
-                out.push({
-                  provider: group.id,
-                  model: model.id,
-                  name: model.name,
-                  ...(model.description !== undefined ? { description: model.description } : {}),
-                  ...(model.reasoning !== undefined ? { reasoning: model.reasoning } : {}),
-                })
-              }
-            }
-            if (out.length > 0) return out
-          }
-        }
-      } catch { /* try next */ }
-
-      // 3. Legacy connection.api
-      try {
-        const connection = (ctx.get?.('connection') ?? (ctx as Record<string, unknown>).connection) as {
-          api?: {
-            llm?: {
-              models: (payload: Record<string, never>) => Promise<{ result: { ok: true; value: { groups: Array<{ id: string; name: string; models: Array<{ id: string; name?: string; description?: string; reasoning?: { efforts: Array<{ id: string; name: string; description?: string }>; defaultEffort?: string } }> }> } } | { ok: false } }>
-            }
-          }
-        } | undefined
-        if (connection?.api?.llm?.models !== undefined) {
-          const res = await connection.api.llm.models({})
-          if (res.result.ok && res.result.value?.groups !== undefined && res.result.value.groups.length > 0) {
-            const out: CatalogRow[] = []
-            for (const group of res.result.value.groups) {
-              for (const model of group.models) {
-                out.push({
-                  provider: group.id,
-                  model: model.id,
-                  name: model.name,
-                  ...(model.description !== undefined ? { description: model.description } : {}),
-                  ...(model.reasoning !== undefined ? { reasoning: model.reasoning } : {}),
-                })
-              }
-            }
-            if (out.length > 0) return out
-          }
-        }
-      } catch { /* try next */ }
-
-      // 4. Taskboard host endpoint: /dsh-kanban/model-catalog
-      try {
-        const res = await client.modelCatalog()
-        if (res.models !== undefined && res.models.length > 0) {
-          return res.models
-        }
-      } catch { /* none */ }
-
-      return []
-    })
+    // Model catalog for the composer (0.5.5): multi-tier discovery, newest
+    // host face first — DSH 0.2.3 alpha's `remote.models.catalog()` — then
+    // the pre-alpha remote faces, then this plugin's own host endpoint. The
+    // chain lives in ./model-catalog.ts so every tier stays unit-testable.
+    controller.installModelCatalog(createModelCatalogLoader(ctx, () => client.modelCatalog()))
 
     // Preset roster for the composer (0.3.3 / 0.5.5)
     type PresetRow = { id: string; name?: string }
