@@ -34,12 +34,57 @@ export function MessageId(id: string): string {
   return id
 }
 
+/**
+ * 宿主契约镜像（与 @deepseek-ai/dsh-tools 的类型逐字段对齐）。
+ *
+ * 这里刻意不 `import type` 宿主包：发布产物必须零运行时 @deepseek-ai 引用，
+ * 而宿主类型会把 dsh-brand / dsh-util-values / dsh-session 等传递依赖拖进
+ * 编译期；镜像只覆盖宿主 ToolDefinition 的必填成员——rc.5 与 alpha 的必填
+ * 成员完全一致（差异全在可选成员上），双版本口径由
+ * src/local/tool-contract.test.ts 对着「真实宿主类型 + 两个版本的独立转写」
+ * 双重断言守住。
+ */
+
+/** JSON 标量（宿主 JsonSchemaScalar）。 */
+export type JsonSchemaScalar = string | number | boolean | null
+
+/** JSON 值（宿主 JsonValue）。 */
+export type JsonValue = JsonSchemaScalar | JsonValue[] | { [key: string]: JsonValue }
+
+/** 受限子集允许的单类型关键字（宿主 JsonSchemaType）。 */
+export type JsonSchemaType = 'object' | 'array' | 'string' | 'number' | 'integer' | 'boolean' | 'null'
+
+/**
+ * 受限 JSON Schema 子集的节点（宿主 JsonSchemaNode 的逐字段镜像）。
+ *
+ * 写成 type alias 而非 interface：宿主 `ToolSchema.parameters` 是
+ * `Record<string, unknown>`，而 interface 没有隐式索引签名、无法赋给它；
+ * type alias 的匿名对象类型可以。
+ */
+export type JsonSchemaNode = {
+  type?: JsonSchemaType
+  oneOf?: JsonSchemaNode[]
+  properties?: Record<string, JsonSchemaNode>
+  required?: string[]
+  additionalProperties?: boolean
+  items?: JsonSchemaNode
+  enum?: JsonSchemaScalar[]
+  const?: JsonSchemaScalar
+  description?: string
+  title?: string
+  default?: JsonValue
+  examples?: JsonValue
+}
+
+/** 模型侧文本内容块（宿主 TextBlock）。 */
+export type TextContentBlock = { readonly type: 'text'; readonly text: string }
+
 /** Author-facing scalar spec. */
 interface ScalarSpec {
   readonly type: 'string' | 'number' | 'integer' | 'boolean' | 'null'
   readonly description?: string
-  readonly enum?: readonly unknown[]
-  readonly const?: unknown
+  readonly enum?: readonly JsonSchemaScalar[]
+  readonly const?: JsonSchemaScalar
 }
 
 /** Author-facing object spec (additionalProperties is mandatory). */
@@ -56,40 +101,36 @@ type ValueSpec = ScalarSpec | ObjectSpec | { readonly type: 'json' } | { readonl
 /** Author-facing parameter entry (a value spec plus top-level required). */
 type ParameterSpec = ValueSpec & { readonly required?: boolean }
 
-/** Raw JSON-Schema subset node. */
-type RawSchema = Record<string, unknown>
-
 /** Compile one value spec to the raw subset (json → annotation-only). */
-function compileValue(spec: ValueSpec): RawSchema {
-  const node: RawSchema = {}
+function compileValue(spec: ValueSpec): JsonSchemaNode {
+  const node: JsonSchemaNode = {}
   const description = (spec as { description?: string }).description
   if (typeof description === 'string' && description.length > 0) node.description = description
-  const type = (spec as { type?: string }).type
-  if (type === undefined || type === 'json') return node
-  if (type === 'object') {
-    const objectSpec = spec as ObjectSpec
+  // 防御：历史上 type 缺失的 spec 会编译成 annotation-only 节点，这里保持同一行为
+  // （类型上 type 是必填的，判空只为 JS 调用方兜底）。
+  const declaredType = (spec as { type?: string }).type
+  if (declaredType === undefined) return node
+  if (spec.type === 'json') return node
+  if (spec.type === 'object') {
     node.type = 'object'
-    node.additionalProperties = objectSpec.additionalProperties
-    if (objectSpec.properties !== undefined) node.properties = compilePropertyMap(objectSpec.properties).properties
+    node.additionalProperties = spec.additionalProperties
+    if (spec.properties !== undefined) node.properties = compilePropertyMap(spec.properties).properties
     return node
   }
-  if (type === 'array') {
+  if (spec.type === 'array') {
     node.type = 'array'
-    const items = (spec as { items?: ValueSpec }).items
-    if (items !== undefined) node.items = compileValue(items)
+    if (spec.items !== undefined) node.items = compileValue(spec.items)
     return node
   }
-  node.type = type
-  const enumValues = (spec as ScalarSpec).enum
-  if (enumValues !== undefined) node.enum = [...enumValues]
-  const constValue = (spec as ScalarSpec).const
-  if (constValue !== undefined) node.const = constValue
+  node.type = spec.type
+  if (spec.enum !== undefined) node.enum = [...spec.enum]
+  if (spec.const !== undefined) node.const = spec.const
   return node
 }
 
 /** Compile a property map: properties + collected required list. */
-function compilePropertyMap(spec: Readonly<Record<string, ParameterSpec>>): { properties: Record<string, RawSchema>; required?: string[] } {
-  const properties: Record<string, RawSchema> = {}
+function compilePropertyMap(spec: Readonly<Record<string, ParameterSpec>>): { properties: Record<string, JsonSchemaNode>; required?: string[] } {
+  const properties: Record<string, JsonSchemaNode> = {}
   const required: string[] = []
   for (const [name, entry] of Object.entries(spec)) {
     const { required: isRequired, ...valueSpec } = entry as ParameterSpec & Record<string, unknown>
@@ -112,22 +153,22 @@ function matchesScalarType(value: unknown, type: string): boolean {
 }
 
 /** Validate a value against the compiled subset; returns path-qualified violations. */
-function validateValue(schema: RawSchema, value: unknown, path: string): string[] {
+function validateValue(schema: JsonSchemaNode, value: unknown, path: string): string[] {
   if (typeof schema.type !== 'string' || schema.type.length === 0) return []
   if (schema.type === 'object') {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return [`${path} must be an object`]
     const violations: string[] = []
     const present = value as Record<string, unknown>
-    for (const key of (schema.required as string[] | undefined) ?? []) {
+    for (const key of schema.required ?? []) {
       if (!(key in present)) violations.push(`${path}.${key} is required`)
     }
     if (schema.additionalProperties === false) {
-      const known = new Set(Object.keys((schema.properties as Record<string, RawSchema> | undefined) ?? {}))
+      const known = new Set(Object.keys(schema.properties ?? {}))
       for (const key of Object.keys(present)) {
         if (!known.has(key)) violations.push(`${path}.${key} is not a declared property`)
       }
     }
-    for (const [key, child] of Object.entries((schema.properties as Record<string, RawSchema> | undefined) ?? {})) {
+    for (const [key, child] of Object.entries(schema.properties ?? {})) {
       if (key in present) violations.push(...validateValue(child, present[key], `${path}.${key}`))
     }
     return violations
@@ -135,7 +176,7 @@ function validateValue(schema: RawSchema, value: unknown, path: string): string[
   if (schema.type === 'array') {
     if (!Array.isArray(value)) return [`${path} must be an array`]
     const violations: string[] = []
-    const items = schema.items as RawSchema | undefined
+    const items = schema.items
     if (items !== undefined) {
       value.forEach((item, index) => { violations.push(...validateValue(items, item, `${path}[${index}]`)) })
     }
@@ -144,11 +185,11 @@ function validateValue(schema: RawSchema, value: unknown, path: string): string[
   if (!matchesScalarType(value, schema.type)) return [`${path} must be ${schema.type}`]
   // T10: enum/const are compiled into the schema — validate them at runtime
   // too, so the "pre-validates the same way" promise holds for every node.
-  const enumValues = schema.enum as unknown[] | undefined
+  const enumValues = schema.enum
   if (enumValues !== undefined && !enumValues.some(v => v === value)) {
     return [`${path} must be one of ${enumValues.map(String).join(', ')}`]
   }
-  const constValue = (schema as { const?: unknown }).const
+  const constValue = schema.const
   if (constValue !== undefined && constValue !== value) {
     return [`${path} must be ${String(constValue)}`]
   }
@@ -162,21 +203,29 @@ export interface DefineToolOptions<A, V> {
   readonly parameters: Readonly<Record<string, ParameterSpec>>
   readonly output: {
     readonly schema: { readonly type: 'json' }
-    render(args: A, value: V): Array<{ type: 'text'; text: string }>
+    render(args: A, value: V): TextContentBlock[]
   }
   execute(args: A, exec: unknown): Promise<V>
 }
 
-/** A registry-ready tool definition (structure-compatible with the SDK's). */
-export interface ToolDefinition<A = unknown, V = unknown> {
+/**
+ * A registry-ready tool definition — the host's `ToolDefinition` shape
+ * (required members only, so it is assignable to both rc.5 and alpha).
+ *
+ * The author-facing generics live in {@link DefineToolOptions}; this type is
+ * what the host registry sees, hence the host-shaped signatures
+ * (`execute(args: unknown, exec: unknown)`) instead of the author's narrower
+ * ones.
+ */
+export interface ToolDefinition {
   readonly name: string
   readonly description: string
-  readonly parameters: RawSchema
+  readonly parameters: Record<string, unknown>
   readonly output: {
-    readonly schema: RawSchema
-    render(args: A, value: V): Array<{ type: 'text'; text: string }>
+    readonly schema: JsonSchemaNode
+    render(args: unknown, value: JsonValue): TextContentBlock[]
   }
-  execute(args: A, exec: unknown): Promise<V>
+  execute(args: unknown, exec: unknown): Promise<unknown>
 }
 
 /**
@@ -184,9 +233,9 @@ export interface ToolDefinition<A = unknown, V = unknown> {
  * arguments (message format matches the SDK's ToolArgsError), and pass
  * through the execution.
  */
-export function defineTool<A extends Record<string, unknown>, V>(options: DefineToolOptions<A, V>): ToolDefinition<A, V> {
+export function defineTool<A extends Record<string, unknown>, V>(options: DefineToolOptions<A, V>): ToolDefinition {
   const compiled = compilePropertyMap(options.parameters as Readonly<Record<string, ParameterSpec>>)
-  const parameters: RawSchema = { type: 'object', properties: compiled.properties }
+  const parameters: JsonSchemaNode = { type: 'object', properties: compiled.properties }
   if (compiled.required !== undefined) parameters.required = compiled.required
   const userExecute = options.execute
   return {
@@ -196,16 +245,16 @@ export function defineTool<A extends Record<string, unknown>, V>(options: Define
     output: {
       // The SDK compiles the `json` node to an annotation-only schema.
       schema: {},
-      render(args, value) {
-        return options.output.render(args, value)
+      render(args: unknown, value: JsonValue) {
+        return options.output.render(args as A, value as unknown as V)
       },
     },
-    async execute(args, exec) {
+    async execute(args: unknown, exec: unknown) {
       const violations = validateValue(parameters, args, 'arguments')
       if (violations.length > 0) {
         throw new Error(`Error: invalid arguments: ${violations.join('; ')}`)
       }
-      return userExecute(args, exec)
+      return userExecute(args as A, exec)
     },
   }
 }

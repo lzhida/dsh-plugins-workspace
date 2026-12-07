@@ -25,7 +25,7 @@ import { humanWaiting } from '../shared/human-wait.ts'
  * @module dsh-kanban/host/tools
  */
 import type { WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
-import { defineTool } from './sdk.ts'
+import { defineTool, type ToolDefinition } from './sdk.ts'
 import {
   MAX_CHECKLIST_ITEMS,
   allowClaimFromLinkedRootsOf,
@@ -386,7 +386,7 @@ export interface ToolRunContext {
 
 /** Registry-like context face (tests stub this). */
 export interface ToolContextFace {
-  tools: { register(tool: { name: string }): unknown }
+  tools: { register(tool: ToolDefinition): () => void }
 }
 
 /**
@@ -400,9 +400,9 @@ export function registerTaskboardTools(ctx: ToolContextFace, deps: ToolDeps): Ar
   const { store } = deps
 
   // Env-gated tool-call tracing (ATB_TRACE=1) — evidence for protocol E2E.
-  const register = (tool: { name: string; execute?: unknown }) => {
+  const register = (tool: ToolDefinition): (() => void) => {
     if (typeof tool.execute === 'function') {
-      const orig = tool.execute as (args: unknown, exec: unknown) => Promise<unknown>
+      const orig = tool.execute
       tool.execute = async (args: unknown, exec: unknown) => {
         await deps.ready?.()
         if (process.env.ATB_TRACE === '1') console.error(`[atb ▶] ${tool.name}`, JSON.stringify(args).slice(0, 300))
@@ -416,7 +416,7 @@ export function registerTaskboardTools(ctx: ToolContextFace, deps: ToolDeps): Ar
         }
       }
     }
-    return ctx.tools.register(tool as { name: string })
+    return ctx.tools.register(tool)
   }
 
   // ------------------------------------------------------------------ list
@@ -460,7 +460,7 @@ export function registerTaskboardTools(ctx: ToolContextFace, deps: ToolDeps): Ar
         return json({ revision: snapshot.revision, tasks: tasks.map(t => ({ ...summarize(t), ...(dependenciesEnabled(snapshot.settings) ? { dependencies: dependencyState(snapshot.tasks, t) } : {}) })) })
       } catch (error) { fail(error) }
     },
-  })) as () => void)
+  })))
 
   // ------------------------------------------------------------------- get
   disposers.push(register(defineTool({
@@ -487,7 +487,7 @@ export function registerTaskboardTools(ctx: ToolContextFace, deps: ToolDeps): Ar
         return json({ task: { ...task, ...(dependenciesEnabled(snapshot.settings) ? { dependencies: dependencyState(snapshot.tasks, task) } : {}), effectivePrompt: effectivePrompt(task) } })
       } catch (error) { fail(error) }
     },
-  })) as () => void)
+  })))
 
   // ---------------------------------------------------------------- create
   disposers.push(register(defineTool({
@@ -592,7 +592,7 @@ export function registerTaskboardTools(ctx: ToolContextFace, deps: ToolDeps): Ar
         return json({ task })
       } catch (error) { fail(error) }
     },
-  })) as () => void)
+  })))
 
   // ---------------------------------------------------------------- update
   disposers.push(register(defineTool({
@@ -651,7 +651,7 @@ export function registerTaskboardTools(ctx: ToolContextFace, deps: ToolDeps): Ar
         return json({ task })
       } catch (error) { fail(error) }
     },
-  })) as () => void)
+  })))
 
   // ------------------------------------------------------------------ move
   disposers.push(register(defineTool({
@@ -746,7 +746,7 @@ export function registerTaskboardTools(ctx: ToolContextFace, deps: ToolDeps): Ar
         return json({ task: summarize(next!), ...(affectedDependents.length ? { affectedDependents } : {}), ...(sessionArchive !== undefined ? { sessionArchive } : {}) })
       } catch (error) { fail(error) }
     },
-  })) as () => void)
+  })))
 
   // ----------------------------------------------------------- comment_add
   disposers.push(register(defineTool({
@@ -800,7 +800,7 @@ export function registerTaskboardTools(ctx: ToolContextFace, deps: ToolDeps): Ar
         return json({ comment, task: { id: next!.id, version: next!.version, status: next!.status } })
       } catch (error) { fail(error) }
     },
-  })) as () => void)
+  })))
 
   // -------------------------------------------------------------- comments
   disposers.push(register(defineTool({
@@ -829,7 +829,7 @@ export function registerTaskboardTools(ctx: ToolContextFace, deps: ToolDeps): Ar
         return json({ comments: task.comments })
       } catch (error) { fail(error) }
     },
-  })) as () => void)
+  })))
 
   // ---------------------------------------------------------------- delete
   disposers.push(register(defineTool({
@@ -876,7 +876,7 @@ export function registerTaskboardTools(ctx: ToolContextFace, deps: ToolDeps): Ar
         return { trashed: true }
       } catch (error) { fail(error) }
     },
-  })) as () => void)
+  })))
 
   // -------------------------------------------------------------- checklist
   disposers.push(register(defineTool({
@@ -972,7 +972,7 @@ export function registerTaskboardTools(ctx: ToolContextFace, deps: ToolDeps): Ar
         return json({ task: { id: next!.id, version: next!.version }, checklist: next!.checklist ?? [], ...progress })
       } catch (error) { fail(error) }
     },
-  })) as () => void)
+  })))
 
   // ------------------------------------------------------- execution report
   disposers.push(register(defineTool({
@@ -1065,7 +1065,7 @@ export function registerTaskboardTools(ctx: ToolContextFace, deps: ToolDeps): Ar
         return json({ taskId, executionId, report })
       } catch (error) { fail(error) }
     },
-  })) as () => void)
+  })))
 
   return disposers
 }

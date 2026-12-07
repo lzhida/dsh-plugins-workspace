@@ -606,13 +606,10 @@ describe('dsh-kanban taskMode（看板增强系列 2/6）', () => {
       const disposers = registerTaskboardTools(
         {
           tools: {
-            register: (tool: { name: string }) =>
-              registered.push(
-                tool as {
-                  name: string;
-                  execute: (args: unknown, exec: unknown) => Promise<unknown>;
-                },
-              ),
+            register: (tool) => {
+              registered.push(tool);
+              return () => {};
+            },
           },
         },
         {
