@@ -221,13 +221,13 @@ export function apply(ctx: Context): void {
       sessions: {
         get: id => {
           try {
-            const registry = (agentSessions ?? wsCtx.get('sessions') ?? wsCtx.get('sessionRegistry') ?? wsCtx.root?.get('sessions')) as { get?: (id: string) => unknown } | undefined
+            const registry = (agentSessions ?? wsCtx.get('sessions') ?? wsCtx.get('sessionRegistry')) as { get?: (id: string) => unknown } | undefined
             return registry?.get?.(id)
           } catch { return undefined }
         },
         list: () => {
           try {
-            const registry = (agentSessions ?? wsCtx.get('sessions') ?? wsCtx.get('sessionRegistry') ?? wsCtx.root?.get('sessions')) as { list?: () => unknown[] } | undefined
+            const registry = (agentSessions ?? wsCtx.get('sessions') ?? wsCtx.get('sessionRegistry')) as { list?: () => unknown[] } | undefined
             return registry?.list?.() ?? []
           } catch { return [] }
         },

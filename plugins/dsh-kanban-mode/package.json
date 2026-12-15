@@ -28,7 +28,7 @@
     "directory": "plugins/dsh-kanban-mode"
   },
   "engines": {
-    "node": ">=22.18",
+    "node": "^24.22.3 || >=26.13.1",
     "dsh": ">=0.2.2-rc.3"
   },
   "scripts": {
@@ -41,7 +41,7 @@
     "esbuild": "^0.28.2"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "^4.1.0"
+    "@deepseek-ai/cordis": "~4.2.0-alpha.3"
   },
   "dsh": {
     "bundle": {

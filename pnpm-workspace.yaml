@@ -1,6 +1,16 @@
 packages:
   - 'plugins/*'
 
+# MCP 客户端子树（@modelcontextprotocol/client + core）必须共用同一个 zod 实例：
+# 两者的 zod 版本一旦分叉（client 4.6.5 / core 4.6.6），zod v4 的 nominal 类型
+# 标识就对不上，@modelcontextprotocol/client 导出的 specTypeSchemas 在
+# 消费方（plugins/dsh-open-design）里会退化成 never 类型，导致 typecheck 报错。
+# 宿主 0.2.3-alpha.4 线（@deepseek-ai/dsh-llm 等）把 zod 钉在 4.6.6，
+# 故这里把 MCP 子树统一到同一个版本。
+overrides:
+  '@modelcontextprotocol/client>zod': 4.6.6
+  '@modelcontextprotocol/core>zod': 4.6.6
+
 allowBuilds:
   '@deepseek-ai/dsh-subprocess-local': true
   '@google/genai': true
