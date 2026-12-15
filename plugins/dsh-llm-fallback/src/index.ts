@@ -174,7 +174,8 @@ type WebServerLike = {
  * - `systemPrompt`:注册协议 section 需要等待 ctx.systemPrompt 就绪,否则
  *   cordis proxy 抛 "cannot get property systemPrompt without inject"。
  * `agent/request` 与 `agent/request-error` 走全局 waterfall,无需注入。
- * (设置面板的模型目录由自带 client 经 `remote.session.modelCatalog()` 获取,
+ * (设置面板的模型目录由自带 client 获取:宿主 0.3.0-rc.2 走
+ * `remote.models.catalog()`,0.2.x 回退 `remote.session.modelCatalog()`,
  * 不经过宿主侧本插件,故无需注入 `llm`。) */
 export const inject: string[] = ['systemPrompt'];
 

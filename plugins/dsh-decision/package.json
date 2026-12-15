@@ -32,6 +32,7 @@
       "immediately": true,
       "inject": [
         "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-renderer",
         "@deepseek-ai/dsh-client-ui-slots",
         "@deepseek-ai/dsh-client-ui-settings",
         "@deepseek-ai/dsh-api-remotes",
@@ -44,12 +45,15 @@
     "prepare": "pnpm run build",
     "typecheck": "tsc --noEmit"
   },
-  "dependencies": {
-    "@deepseek-ai/dsh-tools": "0.2.1-rc.2",
+  "peerDependencies": {
+    "@deepseek-ai/dsh-tools": ">=0.3.0-rc.2 <0.4.0-0",
     "@deepseek-ai/schemastery": "^3.18.4"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "^4.0.4",
+    "@deepseek-ai/cordis": "^4.2.0",
+    "@deepseek-ai/dsh-agent": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.2",
+    "@deepseek-ai/schemastery": "^3.18.4",
     "@radix-ui/react-switch": "^1.4.1",
     "@tailwindcss/cli": "^4.3.3",
     "@testing-library/react": "^16.1.0",
@@ -63,5 +67,9 @@
     "react-dom": "^19.3.0",
     "tailwind-merge": "^3.7.0",
     "tailwindcss": "^4.3.3"
+  },
+  "engines": {
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": ">=0.3.0-rc.2 <0.4.0-0"
   }
 }

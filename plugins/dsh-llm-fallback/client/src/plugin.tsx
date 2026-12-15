@@ -80,14 +80,14 @@ export function apply(ctx: ClientContext): void {
   // namespace = profile 条目 id；dsh-settings 按条目 id 索引 descriptor。
   const scope = ctx.configForms.get(ENTRY_NS);
 
-  /** 插槽渲染位 → 配置卡（t/scope/session 由本闭包供给，view 透传宿主）。 */
+  /** 插槽渲染位 → 配置卡（t/scope/remote 由本闭包供给，view 透传宿主）。 */
   function CardSlot(slotProps: CardProps): React.ReactElement {
     return (
       <FallbackCard
         {...slotProps}
         t={t}
         scope={scope}
-        session={ctx.remote.session}
+        remote={ctx.remote}
         locale={locale}
       />
     );

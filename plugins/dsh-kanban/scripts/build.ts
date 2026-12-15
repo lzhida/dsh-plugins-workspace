@@ -1,9 +1,11 @@
 /**
- * dsh-kanban 构建脚本（vendored 版）：一次产出三个产物。
+ * dsh-kanban 构建脚本（vendored 版）：一次产出两个产物。
  *
  *   - dist/index.js         宿主半区（ESM，node22，零运行时 @deepseek-ai 依赖）
- *   - dist/invariant.js     invariant 伴生插件（ESM，node22）
  *   - dist/client/index.js  浏览器半区（CJS，chrome120，__ModuleLoader__ 壳）
+ *
+ * 2026-12-15：宿主 0.3.0-rc.2 移除运行时 invariant 约定，本包不再产出
+ * dist/invariant.js 伴生半区（构建脚本里的 invariant 块同步退役）。
  *
  * 与上游的差异：上游用 tsdown（三份 config），本仓统一用 esbuild（见仓库
  * AGENTS.md「构建式发行」与 plugins/dsh-victauri、plugins/dsh-anytype 先例）。
@@ -36,9 +38,6 @@ const pkg = JSON.parse(
 
 /** 产物绝对路径。 */
 const distIndex = fileURLToPath(new URL('../dist/index.js', import.meta.url));
-const distInvariant = fileURLToPath(
-  new URL('../dist/invariant.js', import.meta.url),
-);
 const distClient = fileURLToPath(
   new URL('../dist/client/index.js', import.meta.url),
 );
@@ -84,21 +83,6 @@ function assertHostBundle(source: string): void {
   }
 }
 
-/** invariant 伴生插件断言：同样零运行时 @deepseek-ai 引用 + 插件名完整。 */
-function assertInvariantBundle(source: string): void {
-  if (
-    /from\s*["']@deepseek-ai\//.test(source) ||
-    /require\(["']@deepseek-ai\//.test(source)
-  ) {
-    throw new Error(
-      'build: invariant 半区残留 @deepseek-ai 运行时引用（应为 import type）',
-    );
-  }
-  if (!source.includes('dsh-kanban-invariant')) {
-    throw new Error('build: invariant 半区产物缺少插件名 dsh-kanban-invariant');
-  }
-}
-
 /** 浏览器半区断言：react external 纪律 + ModuleLoader 壳 + 包名一致。 */
 function assertClientBundle(source: string): void {
   if (!source.includes('require("react")')) {
@@ -137,20 +121,6 @@ await build({
   outfile: distIndex,
 });
 
-// ── invariant 伴生插件 ─────────────────────────────────────────────────
-await build({
-  entryPoints: [fileURLToPath(new URL('../src/invariant.ts', import.meta.url))],
-  absWorkingDir: pkgRoot,
-  tsconfigRaw,
-  bundle: true,
-  platform: 'node',
-  format: 'esm',
-  target: 'node22',
-  sourcemap: true,
-  external: ['@deepseek-ai/*', 'schemastery'],
-  outfile: distInvariant,
-});
-
 // ── 浏览器半区 ──────────────────────────────────────────────────────────
 await build({
   entryPoints: [
@@ -179,9 +149,6 @@ await build({
 });
 
 assertHostBundle(readOut(distIndex));
-assertInvariantBundle(readOut(distInvariant));
 assertClientBundle(readOut(distClient));
 
-console.log(
-  `build: ${distIndex}\nbuild: ${distInvariant}\nbuild: ${distClient}`,
-);
+console.log(`build: ${distIndex}\nbuild: ${distClient}`);

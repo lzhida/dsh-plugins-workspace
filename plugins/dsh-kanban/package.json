@@ -7,7 +7,6 @@
   "main": "dist/index.js",
   "exports": {
     ".": "./dist/index.js",
-    "./invariant": "./dist/invariant.js",
     "./client": "./dist/client/index.js",
     "./package.json": "./package.json"
   },
@@ -32,7 +31,7 @@
   },
   "engines": {
     "node": "^24.22.3 || >=26.13.1",
-    "dsh": ">=0.2.2-rc.3"
+    "dsh": ">=0.3.0-rc.2 <0.4.0-0"
   },
   "scripts": {
     "build": "node scripts/build.ts",
@@ -44,13 +43,13 @@
     "esbuild": "^0.28.2"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.2.0-alpha.3",
-    "@deepseek-ai/dsh-agent": "^0.2.3-alpha.4",
-    "@deepseek-ai/dsh-host-webserver": "^0.2.3-alpha.4",
-    "@deepseek-ai/dsh-llm": "^0.2.3-alpha.4",
-    "@deepseek-ai/dsh-system-prompt": "^0.2.3-alpha.4",
-    "@deepseek-ai/dsh-tools": "^0.2.3-alpha.4",
-    "@deepseek-ai/dsh-workspace": "^0.2.3-alpha.4",
+    "@deepseek-ai/cordis": "~4.2.0",
+    "@deepseek-ai/dsh-agent": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-host-webserver": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-workspace": "0.3.0-rc.2",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
     "@types/react": "~19.3",
@@ -64,7 +63,7 @@
     },
     "client": {
       "inject": [
-        "slots"
+        "@deepseek-ai/dsh-client-ui-renderer"
       ],
       "platform": "web"
     }

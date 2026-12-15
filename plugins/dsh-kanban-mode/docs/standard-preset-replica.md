@@ -2,12 +2,12 @@
 
 ## 来源
 
-| 项           | 值                                                                                 |
-| ------------ | ---------------------------------------------------------------------------------- |
-| 上游版本     | DSH **0.2.2-rc.5**（本机安装包 `E:\Programs\DeepSeek Harness\resources\app.asar`） |
-| 上游文件     | `dsh/node_modules/@deepseek-ai/dsh-web-app/presets/standard.patch.yml`（137 行）   |
-| 取用范围     | 只取 `config.plugins` 段（`config.id: standard`、`config.order: 1`）               |
-| 本仓复刻位置 | `src/preset-def.ts` 的 `standardPluginRows()`                                      |
+| 项           | 值                                                                                                                                    |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| 上游版本     | DSH **0.3.0-rc.2**（本机安装包 `~/.local/share/mise/installs/npm-deepseek-ai-dsh/0.3.0-rc.2/`）                                       |
+| 上游文件     | `node_modules/.mise/@deepseek-ai+dsh-web-app@0.3.0-rc.2_*/node_modules/@deepseek-ai/dsh-web-app/presets/standard.patch.yml`（136 行） |
+| 取用范围     | 只取 `config.plugins` 段（`config.id: standard`、`config.order: 1`）                                                                  |
+| 本仓复刻位置 | `src/preset-def.ts` 的 `standardPluginRows()`                                                                                         |
 
 官方 standard 预设的结构是「一行 `@deepseek-ai/dsh-agent-preset` 声明」，其 `config.plugins`
 就是标准工作台面的行集：人设、工作区指令、时间上下文、shell、文件、检索、后台作业、定时、
@@ -31,6 +31,8 @@ skill、目标、计划模式组、压缩组、委派组、交互、任务跟踪
    `group`、`isolate`、`config` 结构照抄。它们不是可选装饰——预设子树若把 service 发布到
    root realm，宿主会以 `Preset services require isolate realms: <names>` 让整份预设挂载失败。
 5. **不挂 tools provider 行**：官方 standard 不含 tools provider 行，tools service 由宿主继承。
+6. **行内 config 逐字照抄**：行被上游删掉的 config 一律跟着删（0.3.0-rc.2 起 `tool-fs`
+   不再传 `applyPatch: false`，本复刻同步去掉，见版本记录）。
 
 ## 与上游的差异清单（两处复刻偏差 + 一处有意扩展）
 
@@ -75,7 +77,8 @@ skill、目标、计划模式组、压缩组、委派组、交互、任务跟踪
 
 ### 版本记录
 
-| 复刻日期   | 对应 DSH 版本 | standard 行数 | 备注                                                                                                                         |
-| ---------- | ------------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| 2026-11-20 | 0.2.2-rc.5    | 23            | 首次复刻：全量 23 行 + 末尾看板上下文行 = 24 行                                                                              |
-| 2026-11-21 | 0.2.2-rc.5    | 23（不变）    | delegation 组内追加两行官方可选工具行（codex / claude-code，组内 5→7 行）；顶层仍 23+1 = 24 行，见 docs/official-subagent.md |
+| 复刻日期   | 对应 DSH 版本 | standard 行数 | 备注                                                                                                                                                                                                                                                                                                             |
+| ---------- | ------------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-11-20 | 0.2.2-rc.5    | 23            | 首次复刻：全量 23 行 + 末尾看板上下文行 = 24 行                                                                                                                                                                                                                                                                  |
+| 2026-11-21 | 0.2.2-rc.5    | 23（不变）    | delegation 组内追加两行官方可选工具行（codex / claude-code，组内 5→7 行）；顶层仍 23+1 = 24 行，见 docs/official-subagent.md                                                                                                                                                                                     |
+| 2026-12-15 | 0.3.0-rc.2    | 24            | 跟版 0.3.0-rc.2：`tool-office` → `tool-document`（官方 office 工具包改名 `@deepseek-ai/dsh-tool-office` → `@deepseek-ai/dsh-tool-document`）；新增 `tool-cordis` 行（官方 0.3.0-rc.2 起挂在 tool-web 与 present 之间）；`tool-fs` 去掉 `applyPatch: false`（上游已不再传该 config，照抄即删）。顶层 24+1 = 25 行 |

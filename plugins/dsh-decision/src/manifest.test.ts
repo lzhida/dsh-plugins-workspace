@@ -3,7 +3,7 @@
  *
  * 本包的「身份」散在三处，任何一处漂移都会让插件在宿主里加载不到：
  * - `package.json` 的 `main` / `exports` / `files` / `dsh.bundle.patch`；
- * - 包内 `cordis.patch.yml` 的插件行 id 与让位行；
+ * - 包内 `cordis.patch.yml` 插入的插件行 id；
  * - 入口文件导出的插件名（loader 以 id 定位行、以 name 找模块）。
  *
  * 本测试把三处互锚：改包结构却没改 patch（或反之）时在此变红。
@@ -149,9 +149,24 @@ describe('dsh-decision manifest', () => {
 
   it('patch 的插件行 name 指向真实入口文件', () => {
     const rows = parseInsertedRows(patch);
+    const exportsMap = pkg.exports ?? {};
     for (const row of rows) {
-      const relative = row.name.replace(/^\.\//, '');
-      expect(existsSync(`${packageRoot}${relative}`)).toBe(true);
+      if (row.name.startsWith('./')) {
+        // 相对路径行：入口文件在包内（loader 的 anchorInsertedPluginNames()
+        // 按 patch 文件所在目录把它转成 file URL）。
+        const relative = row.name.replace(/^\.\//, '');
+        expect(existsSync(`${packageRoot}${relative}`)).toBe(true);
+        continue;
+      }
+      // 子路径说明符行（如 '@zhidal/dsh-decision/decision-tools'）：宿主按
+      // 「裸包名 + exports 子路径」解析，且该行不携带浏览器半侧
+      // （一个声明了 dsh.client 的包只允许一个 client source）。
+      // 故子路径必须在 exports 映射里，并指向真实文件。
+      const subpath = `.${row.name.slice(pkg.name.length)}`;
+      expect(subpath.startsWith('./')).toBe(true);
+      const target = exportsMap[subpath];
+      expect(target).toBeDefined();
+      expect(existsSync(`${packageRoot}${target as string}`)).toBe(true);
     }
   });
 
@@ -210,8 +225,15 @@ describe('dsh-decision manifest', () => {
     expect(tableRows).toHaveLength(DECISION_TOOL_NAMES.length);
   });
 
-  it('patch 含让位行：出厂 tool-ask-user 停用，避免同名工具重复注册', () => {
-    expect(patch).toMatch(/- id: tool-ask-user\s*\n\s*disabled: true/);
+  it('patch 不含让位行：接管靠 agent 作用域遮蔽出厂预设行', () => {
+    // 0.3.0-rc.2 起出厂预设把 tool-ask-user 挂在预设作用域，顶层没有该 id；
+    // 写 `- id: tool-ask-user / disabled: true` 只会触发 `patch: entry not found`。
+    const effective = patch
+      .split('\n')
+      .filter((line) => !line.trim().startsWith('#'))
+      .join('\n');
+    expect(effective).not.toMatch(/tool-ask-user/);
+    expect(effective).not.toMatch(/disabled:\s*true/);
   });
 
   it('框架只出现在 devDependencies（运行时由宿主提供）', () => {

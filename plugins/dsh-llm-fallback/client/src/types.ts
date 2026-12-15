@@ -98,7 +98,7 @@ export interface CatalogProviderFailure {
   message: string;
 }
 
-/** modelCatalog 响应面（宿主 Result 包装）。 */
+/** 模型目录响应面（宿主 Result 包装）。 */
 export interface ModelCatalogResponse {
   ok: boolean;
   value?: {
@@ -107,14 +107,29 @@ export interface ModelCatalogResponse {
   };
 }
 
-/** remote.session 面本卡只取模型目录。 */
+/**
+ * remote.session 面本卡只取模型目录。
+ *
+ * 0.3.0-rc.2 起宿主把模型目录迁到 `models` Remote 命名空间
+ * （`remote.models.catalog()`），session 面不再提供 `modelCatalog`——
+ * 这里保留为**可选**的 legacy 回退级（0.2.x 宿主仍有效）。
+ */
 export interface RemoteSessionFace {
-  modelCatalog(): Promise<ModelCatalogResponse>;
+  modelCatalog?(): Promise<ModelCatalogResponse>;
 }
 
-/** remote 服务面。 */
+/**
+ * remote.models 命名空间面（0.3.0-rc.2 的模型目录面）。
+ * 返回 RemoteResult 包装：成功为 `{ ok: true, value: { groups, failures } }`。
+ */
+export interface ModelsNamespaceFace {
+  catalog?(): Promise<ModelCatalogResponse>;
+}
+
+/** remote 服务面（模型目录数据源）。 */
 export interface RemoteFace {
-  session: RemoteSessionFace;
+  models?: ModelsNamespaceFace;
+  session?: RemoteSessionFace;
 }
 
 // ── 客户端上下文与插件导出面 ─────────────────────────────────────────

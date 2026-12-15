@@ -31,29 +31,55 @@ interface RegisteredTool {
 
 interface StubContext {
   tools: { register: (definition: RegisteredTool) => void };
+  on: (
+    event: string,
+    listener: (payload: { agent: StubAgent }) => void,
+  ) => () => boolean;
   userQuestions?: {
     ask: (request: unknown) => Promise<unknown>;
   };
   get?: (key: string) => unknown;
   registered: RegisteredTool[];
+  agentListeners: ((payload: { agent: StubAgent }) => void)[];
   disposers: (() => void)[];
   logs: string[];
 }
 
+/** agent 作用域的工具注册面（与 root 作用域分开记账，便于断言遮蔽层）。 */
+interface StubAgentScope {
+  registered: RegisteredTool[];
+}
+
+/** 宿主 agent 的最小结构：只有本插件行用到的 `ctx.tools`。 */
+interface StubAgent {
+  ctx: { tools: { register: (definition: RegisteredTool) => void } };
+}
+
 function stubContext(
   ask?: (request: unknown) => Promise<unknown>,
-  opts?: { llm?: DecisionLlmLike },
+  opts?: { llm?: DecisionLlmLike; rootRegisterThrows?: boolean },
 ): StubContext {
   const registered: RegisteredTool[] = [];
+  const agentListeners: ((payload: { agent: StubAgent }) => void)[] = [];
   const disposers: (() => void)[] = [];
   const logs: string[] = [];
   const ctx: StubContext = {
     tools: {
-      register: (definition) => {
+      register: (definition: RegisteredTool) => {
+        if (opts?.rootRegisterThrows) {
+          throw new Error(
+            'tool "ask_user_question" is already registered in this scope',
+          );
+        }
         registered.push(definition);
       },
     },
+    on: (event, listener) => {
+      if (event === 'agent/created') agentListeners.push(listener);
+      return () => true;
+    },
     registered,
+    agentListeners,
     disposers,
     logs,
   };
@@ -64,6 +90,25 @@ function stubContext(
     ctx.get = (key: string) => (key === 'llm' ? opts.llm : undefined);
   }
   return ctx;
+}
+
+/**
+ * 模拟宿主创建 agent：触发 `agent/created` 监听者，返回该 agent 作用域里
+ * 实际注册到的工具（用于断言「agent 作用域遮蔽出厂预设行」）。
+ */
+function emitAgentCreated(ctx: StubContext): StubAgentScope {
+  const scope: StubAgentScope = { registered: [] };
+  const agent: StubAgent = {
+    ctx: {
+      tools: {
+        register: (definition) => {
+          scope.registered.push(definition);
+        },
+      },
+    },
+  };
+  for (const listener of ctx.agentListeners) listener({ agent });
+  return scope;
 }
 
 /** 门控路径的合法配置（总开关开启 + 指向 stub 决策模型的假路由）。 */
@@ -146,6 +191,30 @@ describe('dsh-decision ask-gate', () => {
     expect(console.log).toHaveBeenCalledWith('[ask-gate] plugin loaded');
     expect(ctx.registered).toHaveLength(1);
     expect(ctx.registered[0].name).toBe('ask_user_question');
+  });
+
+  it('每个 agent 作用域各注册一次同名提问工具（遮蔽出厂预设行）', () => {
+    const ctx = stubContext();
+    apply(asContext(ctx), undefined);
+    // 出厂提问工具注册在预设作用域，agent 作用域是它的子级——近层遮蔽远层。
+    const scope = emitAgentCreated(ctx);
+    expect(scope.registered).toHaveLength(1);
+    expect(scope.registered[0].name).toBe('ask_user_question');
+    // 与根作用域是同一份定义（不是复制品），schema 行为完全一致。
+    expect(scope.registered[0]).toBe(ctx.registered[0]);
+  });
+
+  it('根作用域同名冲突时只告警不失败，agent 作用域接管仍然生效', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const ctx = stubContext(undefined, { rootRegisterThrows: true });
+    expect(() => apply(asContext(ctx), undefined)).not.toThrow();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('root-scope registration skipped'),
+      expect.anything(),
+    );
+    const scope = emitAgentCreated(ctx);
+    expect(scope.registered).toHaveLength(1);
+    expect(scope.registered[0].name).toBe('ask_user_question');
   });
 
   it('工具参数与出参 schema 与出厂 legacy 模式兼容', () => {

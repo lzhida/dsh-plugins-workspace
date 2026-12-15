@@ -61,6 +61,21 @@ describe('dsh-kanban-mode 内嵌 skill 注册', () => {
     expect(String(warn.mock.calls[0]![0])).toContain('sync boom');
   });
 
+  it('宿主回交注销函数时原样返回（宿主 rc.2 起 register 返回 disposer）', async () => {
+    const dispose = vi.fn();
+    const register = vi.fn().mockReturnValue(dispose);
+    await expect(
+      registerKanbanTaskCreateSkill({ skills: { register } }),
+    ).resolves.toBe(dispose);
+  });
+
+  it('宿主未回交注销函数时返回 undefined（旧宿主形状）', async () => {
+    const register = vi.fn().mockResolvedValue(undefined);
+    await expect(
+      registerKanbanTaskCreateSkill({ skills: { register } }),
+    ).resolves.toBeUndefined();
+  });
+
   it('buildKanbanTaskCreateSkillSpec 每次返回新对象', () => {
     const first = buildKanbanTaskCreateSkillSpec();
     const second = buildKanbanTaskCreateSkillSpec();

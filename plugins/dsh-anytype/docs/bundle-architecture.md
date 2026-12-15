@@ -36,7 +36,7 @@
 flowchart TB
     subgraph 装配方["① 装配层（dsh 官方 bundle 机制）"]
         P["plugins/dsh-anytype<br/>package.json: dsh.bundle.patch"]
-        PF["cordis.patch.yml<br/>- insert: dsh-anytype → ./src/entries/anytype.ts<br/>(memory 行已归档，恢复见 §2.2)"]
+        PF["cordis.patch.yml<br/>- insert: dsh-anytype → ./src/entries/anytype.ts<br/>- insert: dsh-anytype-wiki → @zhidal/dsh-anytype/wiki<br/>(memory 行已归档，恢复见 §2.2)"]
         PROF["profile 的 cordis.patch.yml<br/>- id: dsh-anytype + config（只覆盖配置）"]
         P --> PF --> PROF
     end
@@ -89,10 +89,10 @@ profile 侧只需要**按 id 覆盖配置**（行由 bundle 层提供）：
 ```
 
 ⚠️ **不要在 profile 里再 `insert:` 同 id 的行**——那会让同一插件被实例化两次、
-同名工具注册两次（e2e 用「工具数恰为注册行之和」守住这条：当前仅主行注册为
-30；memory 行恢复注册后为 46（30+16））。
+同名工具注册两次（e2e 用「工具数恰为注册行之和」守住这条：当前主行 30 +
+wiki 行 6 = 36；memory 行恢复注册后为 52（36+16））。
 
-### 2.2 一包多入口：相对路径的 name
+### 2.2 一包多入口：相对路径与子路径说明符的 name
 
 一个 cordis 插件 = 一个入口文件（各自导出 `name` / `apply` / `Config`）。
 要让一个包提供多个插件行，patch 里的 `name` 就不能只写包名——那只能对应一个入口。
@@ -106,15 +106,32 @@ dsh 的 loader 在解析 patch 时会调用 `anchorInsertedPluginNames()`：
 - insert:
     - id: dsh-anytype
       name: './src/entries/anytype.ts'
+    - id: dsh-anytype-wiki
+      name: '@zhidal/dsh-anytype/wiki' # 子路径说明符 → package.json exports
     # - id: dsh-anytype-memory          ← 已归档（2026-10-30），不再随包注册；
     #   name: './src/entries/memory.ts'   恢复 = 把这两行追加回 insert 列表
 ```
 
 转成绝对路径后与「包被装到哪儿」无关（`link:` 源码目录 / npm 包目录都行）。
 
+⚠️ **DSH 0.3.0-rc.2 的 client 半侧约束**：宿主 `client-modules` 要求**一个声明了
+`dsh.client` 的包只能有一个活跃 client source**——它按「行的模块说明符 → 最近
+属主包」归并，相对路径行与 `file://` 行都会把最近祖先 `package.json` 当属主，
+于是同包两行若都用相对路径 = 两个 client source = 组合失败（宿主直接抛
+`package @zhidal/dsh-anytype resolves from multiple active Loader sources`）。
+宿主给的解法（宿主 `docs/cookbook/adding-a-settings-card`）是：**浏览器半侧只挂在
+说明符恰为裸包名的那一行，从子路径导出挂载的行永远不带半侧**。故本包的口径是——
+
+- 根行 `dsh-anytype` 用相对路径 `'./src/entries/anytype.ts'`：它是本包**唯一带
+  client 半侧**的行，半侧随它的启停；
+- 其余行（如 wiki 行）改用**子路径说明符** `'@zhidal/dsh-anytype/wiki'`：宿主判定
+  它没有裸包名，不算 client source，既不带半侧也不与根行冲突；子路径须在
+  `package.json` 的 `exports` 里有对应条目（`"./wiki": "./src/entries/wiki.ts"`）。
+
 > 实证：安装器会先校验包内 patch 文件的 YAML 与路径；加载阶段实例日志出现
 > `[dsh-anytype] plugin loaded` 与 `[dsh-anytype-memory] plugin loaded`
-> （后者仅 memory 行注册时出现；归档后应只有前者 + `registered 30 Anytype tools`）。
+> （后者仅 memory 行注册时出现；归档后应只有前者 + `registered 30 Anytype tools`，
+> wiki 行另有 `[dsh-anytype-wiki] plugin loaded` 与 6 个 `wiki_*` 工具）。
 >
 > 注意：patch 文件是 **YAML**，注释必须用 `#`（写成 TS 风格的 `/** */` 会被
 > 安装器判为 YAML 解析失败并回滚安装）。
@@ -231,8 +248,10 @@ wiki 行（2026-10-30）即按此路径落地；下次新增行照此办理：
 3. 在 `cordis.patch.yml` 追加一行（wiki 行实例）：
    ```yaml
    - id: dsh-anytype-wiki
-     name: './src/entries/wiki.ts'
+     name: '@zhidal/dsh-anytype/wiki'
    ```
+   **新行一律用子路径说明符**（相对路径行会与根行抢 client 半侧的属主，见 §2.2）；
+   子路径要在 `package.json` 的 `exports` 里补上对应条目。
 4. 在 `src/index.ts` 补 barrel 导出；在 `src/index.test.ts` 补「工具名唯一」
    断言（工具总数随之增长：当前注册 36——主行 30 + wiki 行 6；memory 行
    恢复注册后为 52）；

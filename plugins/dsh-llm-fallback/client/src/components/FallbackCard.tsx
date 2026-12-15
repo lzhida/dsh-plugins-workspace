@@ -46,7 +46,7 @@ import type {
   CardProps,
   ConfigScope,
   LocaleFace,
-  RemoteSessionFace,
+  RemoteFace,
   TFn,
 } from '../types.ts';
 import { NumberRow, SwitchRow } from './fields.tsx';
@@ -56,11 +56,11 @@ import { StatusSection } from './StatusSection.tsx';
 import { TimeWindowSection } from './TimeWindowSection.tsx';
 import { Button } from './ui/button.tsx';
 
-/** 配置卡 props（t 由 plugin 层注入；scope/session 来自客户端上下文）。 */
+/** 配置卡 props（t 由 plugin 层注入；scope/remote 来自客户端上下文）。 */
 export interface FallbackCardProps extends CardProps {
   t: TFn;
   scope: ConfigScope;
-  session: RemoteSessionFace;
+  remote: RemoteFace;
   /** locale 服务（组合未含 dsh-client-locale 时缺省——静态英文回退）。 */
   locale?: LocaleFace;
 }
@@ -78,7 +78,7 @@ type SaveError = 'conflict' | 'failed' | 'invalid' | null;
 
 /** 完整配置表单（page 视图）。 */
 function FallbackCardPage(props: FallbackCardProps): React.ReactElement {
-  const { t, scope, session, locale } = props;
+  const { t, scope, remote, locale } = props;
 
   // 语言联动（bump 重渲染）与配置快照订阅。
   useLocaleTick(locale);
@@ -97,7 +97,7 @@ function FallbackCardPage(props: FallbackCardProps): React.ReactElement {
   const [search, setSearch] = React.useState('');
 
   // 模型目录（队列 picker 数据源）。
-  const { cat, reload } = useModelCatalog(session);
+  const { cat, reload } = useModelCatalog(remote);
   const catalog = React.useMemo<CatalogData>(
     () => ({ groups: cat.groups, status: cat.status, onRetry: reload }),
     [cat, reload],

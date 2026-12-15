@@ -41,7 +41,13 @@ export const inject = ['agentPresets', 'skills', 'tools'] as const;
 
 /** 宿主 agentPresets 服务的本地窄接口。 */
 export interface AgentPresetsService {
-  /** 注册一个预设定义；重复 id 会抛 `Duplicate agent preset: <id>`。 */
+  /**
+   * 注册一个预设定义；重复 id 会抛 `Duplicate agent preset: <id>`。
+   *
+   * DSH 0.3.0-rc.2 的宿主返回**预设注销函数**（`() => Promise<void>`，
+   * agent-preset-registry src/index.ts:123「the declaring plugin owns it」）。
+   * 旧宿主可能返回 undefined——调用方按「是函数才当注销钩子」的口径窄化。
+   */
   register(definition: unknown): Promise<unknown>;
 }
 
@@ -85,20 +91,39 @@ export async function apply(ctx: KanbanModeContext): Promise<void> {
     );
   } else {
     try {
-      await presets.register(buildKanbanPresetConfig());
+      const registered = await presets.register(buildKanbanPresetConfig());
       console.log(
         `[${name}] preset registered: ${KANBAN_PRESET_ID} (${KANBAN_PRESET_NAME})`,
       );
+      // 宿主 rc.2 起 register 会回交预设注销函数，声明方负责释放：插件卸载
+      // 时必须注销，否则热重载后同 id 再次注册会撞上
+      // `Duplicate agent preset: <id>`，且会话侧仍指向已废止的预设定义。
+      const disposePreset =
+        typeof registered === 'function'
+          ? (registered as () => Promise<void> | void)
+          : undefined;
+      if (disposePreset) {
+        ctx.effect?.(() => () => {
+          void Promise.resolve(disposePreset()).catch((error: unknown) => {
+            console.warn(
+              `[${name}] 注销「${KANBAN_PRESET_NAME}」预设失败：${describeError(error)}`,
+            );
+          });
+        });
+      }
     } catch (error) {
       console.warn(
         `[${name}] 注册「${KANBAN_PRESET_NAME}」预设失败：${describeError(error)}`,
       );
     }
   }
-  // 内嵌 skill 注册：发生在预设注册之后、独立于预设注册成败；
-  // skills.register 无清理函数，不需要 ctx.effect 包裹（对齐 dsh-patent 先例），
-  // 注册失败仅 console.warn 不抛。
-  await registerKanbanTaskCreateSkill(ctx);
+  // 内嵌 skill 注册：发生在预设注册之后、独立于预设注册成败；注册失败仅
+  // console.warn 不抛。宿主 rc.2 的 skills.register 返回注销函数，挂
+  // ctx.effect 在插件卸载时注销（旧宿主形状下为 undefined，无需处理）。
+  const disposeSkill = await registerKanbanTaskCreateSkill(ctx);
+  if (disposeSkill) {
+    ctx.effect?.(() => disposeSkill);
+  }
   // 看板模式三工具注册：独立于预设 / skill 注册成败；工具 execute 时才
   // 惰性软读取 dsh-kanban 板服务，注册期不解析（见 tools/board-contract.ts）。
   // 注销挂 ctx.effect：插件卸载时逐个注销已注册工具，避免 hot-reload 后同

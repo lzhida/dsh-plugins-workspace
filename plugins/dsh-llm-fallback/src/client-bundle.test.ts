@@ -557,7 +557,9 @@ function stubClientCtx(locale: ReturnType<typeof fakeLocale> | null): {
         return () => undefined;
       },
     },
-    remote: { session: { modelCatalog: () => Promise.resolve({ ok: false }) } },
+    remote: {
+      models: { catalog: () => Promise.resolve({ ok: false }) },
+    },
   };
   return { ctx, slotRegistrations, cleanups };
 }

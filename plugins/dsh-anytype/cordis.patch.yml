@@ -1,12 +1,21 @@
 # dsh-anytype bundle 层：一次安装即激活包内的插件行。
 #
-# 为什么用相对路径
-#   loader 的 anchorInsertedPluginNames() 会把 patch 条目里的相对路径
-#   转成 file URL（基准 = 本 patch 文件所在目录），于是同一个包内可以放
-#   多个插件入口文件，各自导出自己的 name / apply / Config——而路径与
-#   「包被装到哪儿」（link: 源码目录 / npm 包目录）无关。
-#   若改用包名（@zhidal/dsh-anytype），一个包只能对应一个插件入口，
-#   就无法在一个包里组合多个插件。
+# 为什么根行用相对路径、其余行用子路径说明符
+#   宿主 client-modules 的契约：**一个声明了 dsh.client 的包只能有一个
+#   活跃 client source**。它按「行的模块说明符 → 最近属主包」归并：相对
+#   路径行与 file:// 行会把最近祖先 package.json 当属主，于是同包两行若
+#   都用相对路径 = 两个 client source = 组合失败（宿主直接抛
+#   `package @zhidal/dsh-anytype resolves from multiple active Loader
+#   sources`）。
+#   宿主给的解法（docs/cookbook/adding-a-settings-card）：**浏览器半侧只挂
+#   在说明符恰为裸包名的那一行；从子路径导出挂载的行永远不带半侧**。故
+#   - 根行 `dsh-anytype` 用相对路径 './src/entries/anytype.ts'：它是本包
+#     唯一带半侧（client）面的行，半侧随它的启停；
+#   - 其余行改用子路径说明符 '@zhidal/dsh-anytype/wiki'：宿主判定它没有
+#     裸包名，不算 client source，既不带半侧也不与根行冲突。
+#   相对路径仍保留在根行：loader 的 anchorInsertedPluginNames() 把它转成
+#   file URL（基准 = 本 patch 文件所在目录），路径与「包被装到哪儿」
+#   （link: 源码目录 / npm 包目录）无关，且不必加载包根 barrel。
 #
 # 已归档行（2026-10-30，anytype 退出记忆方向，用户决策）
 #   dsh-anytype-memory 曾作为第二行在此 insert（16 个 memory_* 工具），现仅
@@ -31,4 +40,4 @@
     - id: dsh-anytype
       name: './src/entries/anytype.ts'
     - id: dsh-anytype-wiki
-      name: './src/entries/wiki.ts'
+      name: '@zhidal/dsh-anytype/wiki'

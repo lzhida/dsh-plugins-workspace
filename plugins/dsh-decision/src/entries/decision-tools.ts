@@ -29,6 +29,7 @@ import {
   createDecisionToolsRuntime,
   type DecisionToolsRuntime,
 } from '../services/decision-tools.ts';
+import { resolveSessionModel } from '../services/session-model.ts';
 import { createDecideTool, DECIDE_TOOL } from '../tools/decide.ts';
 import { createGateTool, GATE_TOOL } from '../tools/gate.ts';
 import { createRerankTool, RERANK_TOOL } from '../tools/rerank.ts';
@@ -120,70 +121,34 @@ export function apply(ctx: Context, configInput?: unknown): void {
   const llm = (ctx as { get?: (key: string) => unknown }).get?.('llm') as
     DecisionLlmLike | undefined;
 
-  // 7/11：会话当前模型（宿主内部投影，best-effort）。调研结论见卡评论：
-  // ctx.llm 没有「当前会话模型」API，真源在 SessionController 的
-  // modelSelection 投影（pending 优先 → lastUsed → 最近一次请求头）。
-  const resolveSessionModel = (
-    exec: unknown,
-  ): { provider: string; model: string } | undefined => {
-    try {
-      const session = (exec as { agent?: { session?: unknown } } | undefined)
-        ?.agent?.session as
-        | {
-            requestHeader?: () =>
-              { config?: { provider?: string; model?: string } } | undefined;
-          }
-        | undefined;
-      if (!session) return undefined;
-      const projections = (
-        ctx as {
-          sessionProjections?: {
-            stateOf(
-              session: unknown,
-              key: string,
-            ): {
-              state?: {
-                pending?: { provider?: string; model?: string } | null;
-                lastUsed?: { provider?: string; model?: string } | null;
-              };
-            };
-          };
-        }
-      ).sessionProjections;
-      const projected = projections?.stateOf(session, 'modelSelection');
-      const header = session.requestHeader?.();
-      const pick = (
-        candidate: { provider?: string; model?: string } | null | undefined,
-      ): { provider: string; model: string } | undefined => {
-        if (!candidate) return undefined;
-        const { provider, model } = candidate;
-        if (
-          typeof provider !== 'string' ||
-          typeof model !== 'string' ||
-          provider === '' ||
-          model === ''
-        ) {
-          return undefined;
-        }
-        return { provider, model };
-      };
-      return (
-        pick(projected?.state?.pending) ??
-        pick(projected?.state?.lastUsed) ??
-        pick(header?.config)
-      );
-    } catch {
-      // 宿主投影形态可能变化：取不到就返回 undefined（裁判随后回
-      // arbiter-unavailable），绝不猜模型。
-      return undefined;
-    }
-  };
+  // 7/11：会话当前模型（best-effort）。宿主 0.3.0-rc.2 起真源是 Agent 自有的
+  // `agent.model.current()`；modelSelection 投影降为兼容面（rc.2 起该投影
+  // 返回原始状态 {lastUsed, pending}，不再带 {state: …} 壳）。取值顺序
+  // pending 优先 → lastUsed → 最近一次请求头，详见 services/session-model.ts。
+  // 投影服务**软取**：宿主 rc.2 的 `SessionProjectionRegistry` 以
+  // `super(ctx, 'sessionProjections')` 安装，直接读 ctx.sessionProjections
+  // 需要把它写进 inject（未声明时 cordis 抛
+  // `cannot get property "sessionProjections" without inject`，整行不装载）；
+  // 而它是兼容面、缺失时只降级取值口径，故用 ctx.get 软取——未提供时返回
+  // undefined（cordis 的 get 不抛）。
+  const projections = (ctx as { get?: (key: string) => unknown }).get?.(
+    'sessionProjections',
+  ) as
+    | {
+        stateOf(session: unknown, key: string): unknown;
+      }
+    | undefined;
+  // 注意：stateOf 依赖宿主实例的 this，必须按方法调用（不可解构后裸调）。
+  const stateOf = projections
+    ? (session: unknown, key: string): unknown =>
+        projections.stateOf(session, key)
+    : undefined;
 
   const runtime = createDecisionToolsRuntime(readConfig, {
     ledger,
     budget,
     llm,
-    resolveSessionModel,
+    resolveSessionModel: (exec: unknown) => resolveSessionModel(exec, stateOf),
   });
   runtimeRef = runtime;
 
