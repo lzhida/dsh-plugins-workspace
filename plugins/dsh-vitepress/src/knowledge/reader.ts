@@ -47,7 +47,10 @@ export function resolveDocsPath(
     return { ok: false, reason: 'path 含越界片段（..）。' };
   }
   const root = realpathOrSelf(resolve(docsRoot));
-  const candidate = resolve(root, normalized.replace(/\//g, '\\'));
+  // 相对路径统一用 POSIX 分隔符喂给 resolve：Node 在 Windows 上也会把 '/'
+  // 归一化成 '\'，而在 POSIX 上保留 '/' 才是正确语义（早前把 '/' 硬换成 '\'
+  // 会让 Linux 下 `guide/index.md` 变成单个文件名，读取必然 ENOENT）。
+  const candidate = resolve(root, normalized);
   const rel = relative(root, candidate);
   if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) {
     return { ok: false, reason: 'path 解析后不在 docsRoot 内。' };

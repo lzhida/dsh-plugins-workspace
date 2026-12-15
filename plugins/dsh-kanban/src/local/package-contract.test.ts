@@ -23,7 +23,6 @@ const pkgRoot = new URL('../../', import.meta.url);
 
 /** 产物路径。 */
 const distIndex = fileURLToPath(new URL('dist/index.js', pkgRoot));
-const distInvariant = fileURLToPath(new URL('dist/invariant.js', pkgRoot));
 const distClient = fileURLToPath(new URL('dist/client/index.js', pkgRoot));
 
 /** 包清单。 */
@@ -40,9 +39,8 @@ const pkg = JSON.parse(
 };
 
 describe('dsh-kanban（vendored）包契约', () => {
-  it('产物齐备：宿主半区、invariant、浏览器半区', () => {
+  it('产物齐备：宿主半区、浏览器半区', () => {
     expect(existsSync(distIndex)).toBe(true);
-    expect(existsSync(distInvariant)).toBe(true);
     expect(existsSync(distClient)).toBe(true);
   });
 
@@ -55,9 +53,14 @@ describe('dsh-kanban（vendored）包契约', () => {
     }
   });
 
-  it('浏览器半区声明存在且声明 slots 注入', () => {
+  it('浏览器半区声明存在且声明 slots 服务提供方注入', () => {
     expect(pkg.dsh.client?.platform).toBe('web');
-    expect(pkg.dsh.client?.inject).toContain('slots');
+    // 客户端 inject 按**包名**在宿主客户端图里查边（dsh-client-modules
+    // src/client/system.ts:433-436），`slots` 是服务名不是包名，写服务名
+    // 会被静默跳过；`slots` 服务的提供方是 @deepseek-ai/dsh-client-ui-renderer。
+    expect(pkg.dsh.client?.inject).toContain(
+      '@deepseek-ai/dsh-client-ui-renderer',
+    );
   });
 
   it('宿主半区导出插件契约：name / inject / apply', async () => {
@@ -71,19 +74,8 @@ describe('dsh-kanban（vendored）包契约', () => {
     expect(typeof mod.apply).toBe('function');
   });
 
-  it('invariant 伴生插件导出正确的插件名', async () => {
-    const mod = (await import(distInvariant)) as { name?: string };
-    expect(mod.name).toBe('dsh-kanban-invariant');
-  });
-
   it('宿主半区零运行时 @deepseek-ai 引用（值导入会顶替宿主包）', () => {
     const source = readFileSync(distIndex, 'utf8');
-    expect(source).not.toMatch(/from\s*["']@deepseek-ai\//);
-    expect(source).not.toMatch(/require\(["']@deepseek-ai\//);
-  });
-
-  it('invariant 产物同样零运行时 @deepseek-ai 引用', () => {
-    const source = readFileSync(distInvariant, 'utf8');
     expect(source).not.toMatch(/from\s*["']@deepseek-ai\//);
     expect(source).not.toMatch(/require\(["']@deepseek-ai\//);
   });

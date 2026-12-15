@@ -58,12 +58,7 @@ export function apply(ctx: ClientContext): void {
     t?: TFn;
   }): React.ReactElement {
     return (
-      <DecisionCard
-        {...slotProps}
-        t={t}
-        scope={scope}
-        session={ctx.remote?.session}
-      />
+      <DecisionCard {...slotProps} t={t} scope={scope} remote={ctx.remote} />
     );
   }
 

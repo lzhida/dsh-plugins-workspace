@@ -15,6 +15,13 @@ import {
   STATUS_TOOL_NAME,
 } from './diag-tools.ts';
 
+/**
+ * 插件写配置用的目录：放系统临时目录。早前用 'C:\\does-not-matter' 这类
+ * Windows 风格路径，在 POSIX 上会被当相对路径，真的在仓库根落一个
+ * 同名字面目录（污染工作树）。
+ */
+const CONFIG_DIR = join(tmpdir(), 'dsh-open-design-contract-test');
+
 interface StubCtx {
   ctx: Context;
   tools: ToolDefinition[];
@@ -121,7 +128,7 @@ describe('dsh-open-design 插件行', () => {
       {
         detect: async () => DETECTED,
         connect: async () => fakeConnection(),
-        configDir: 'C:\\does-not-matter',
+        configDir: CONFIG_DIR,
       },
     );
     await flushAsyncStartup();
@@ -153,7 +160,7 @@ describe('dsh-open-design 插件行', () => {
       {
         detect: async () => DETECTED,
         connect: async () => fakeConnection(),
-        configDir: 'C:\\does-not-matter',
+        configDir: CONFIG_DIR,
       },
     );
     await flushAsyncStartup();
@@ -171,7 +178,7 @@ describe('dsh-open-design 插件行', () => {
       {
         detect: async () => DETECTED,
         connect: async () => fakeConnection(),
-        configDir: 'C:\\does-not-matter',
+        configDir: CONFIG_DIR,
       },
     );
     await flushAsyncStartup();
@@ -188,7 +195,7 @@ describe('dsh-open-design 插件行', () => {
       {
         detect: async () => DETECTED,
         connect: async () => fakeConnection(),
-        configDir: 'C:\\does-not-matter',
+        configDir: CONFIG_DIR,
       },
     );
     await flushAsyncStartup();

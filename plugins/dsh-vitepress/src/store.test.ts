@@ -10,7 +10,7 @@
  */
 import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -72,10 +72,14 @@ afterEach(async () => {
 
 describe('dsh-vitepress store', () => {
   it('DSH_HOME 优先于默认家目录且拼出插件配置目录', () => {
-    const home = 'E:\\tmp-home';
+    const home = resolve('tmp', 'dsh-home-case');
     expect(resolveDshHomeDir({ DSH_HOME: home })).toBe(home);
     expect(resolveConfigDir({ DSH_HOME: home })).toBe(
       join(home, 'plugins', 'dsh-vitepress'),
+    );
+    // 宿主 0.3.0-rc.2 的 resolveDshHome 恒返回绝对路径：相对 DSH_HOME 按 cwd 解析。
+    expect(resolveDshHomeDir({ DSH_HOME: 'relative-home' })).toBe(
+      resolve('relative-home'),
     );
     // 空白 DSH_HOME 视为未设置，不解析成当前目录。
     expect(resolveDshHomeDir({ DSH_HOME: '   ' })).not.toBe('   ');

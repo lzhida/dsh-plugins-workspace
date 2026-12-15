@@ -77,6 +77,8 @@ allowBuilds:
 
 实测（2026-11-30，DSH 0.2.2-rc.1 + 隔离 profile）：基座包与 `@zhidal/dsh-kanban-mode` 的 git 安装均通过，`dist/index.js` / `dist/invariant.js` / `dist/client/index.js` 就位；实例加载、十个工具、Web 面板与旧数据文件迁移全部正常。
 
+> **2026-12-15 适配 DSH 0.3.0-rc.2**：`dist/invariant.js` 伴生半区已随宿主移除运行时 invariant 约定一并退役（宿主不再发布 `@deepseek-ai/dsh-invariants`，也不再认 `<包名>/invariant` 子路径；指向旧 invariant id 的 patch 会 warn `patch: entry <id> not found`）。当前产物只余 `dist/index.js`（宿主半区）与 `dist/client/index.js`（浏览器半区）。
+
 ## 会话视图看板
 
 会话视图（Conversation）的标签行里多出一个**「任务看板」**页签（`conversation.view` 槽位，order 30）：

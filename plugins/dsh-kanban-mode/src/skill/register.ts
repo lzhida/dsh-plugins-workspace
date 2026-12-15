@@ -3,8 +3,13 @@
  *
  * 为什么在插件根层注册而不是塞进预设行集：根层注册的 skill 对预设会话同样
  * 可见（宿主工具 / 技能分层机制），dsh-patent 即此先例；预设里再挂一个 skill
- * 入口行反而会在预设作用域重复注册。skills.register 没有返回清理函数，因此
- * 无需 ctx.effect 包裹，直接注册即可。
+ * 入口行反而会在预设作用域重复注册。
+ *
+ * skills.register 的返回值（DSH 0.3.0-rc.2 起）：宿主 `dsh-skill` 的
+ * `register(skill): () => void` 返回**注销函数**（dsh-skill
+ * src/index.ts:460；同层重名时返回空函数）。本模块把注销函数原样回传给调用方，
+ * 由调用方挂 ctx.effect 在插件卸载时注销——热重载后旧注册不会滞留。
+ * 旧宿主形状（返回 undefined / Promise）也兼容：非函数即视为无注销钩子。
  *
  * 宿主 skills 服务用本地窄接口声明（不 import 宿主 @deepseek-ai 运行时包），
  * 容错口径与 src/index.ts 一致：服务缺失或注册失败都只 console.warn，不把
@@ -28,7 +33,12 @@ export {
 
 /** 宿主 skills 服务的本地窄接口（dsh-skill 的 skills 注册表）。 */
 export interface SkillsService {
-  /** 注册一个 skill 规格；返回值 / 返回的 Promise 形状由宿主实现决定。 */
+  /**
+   * 注册一个 skill 规格。
+   *
+   * DSH 0.3.0-rc.2 的宿主返回**注销函数**（`() => void`）；旧宿主可能返回
+   * undefined 或 Promise。调用方按「是函数才当注销钩子」的口径窄化。
+   */
   register(spec: unknown): unknown | Promise<unknown>;
 }
 
@@ -82,23 +92,30 @@ export function describeError(error: unknown): string {
  * 降级口径：`skills` 服务缺失 → console.warn 后 return（不注册、不抛）；
  * register 抛错（同步或返回的 Promise 被拒）→ console.warn，不把异常抛给
  * 宿主启动流程。
+ *
+ * @returns 宿主给出的注销函数（DSH 0.3.0-rc.2 起 register 会返回它）；
+ * 服务缺失、注册失败或宿主未返回函数时为 undefined。
  * @param ctx - 插件上下文（skills 注入）。
  */
 export async function registerKanbanTaskCreateSkill(
   ctx: SkillRegisterContext,
-): Promise<void> {
+): Promise<(() => void) | undefined> {
   const skills = ctx.skills;
   if (skills === undefined) {
     console.warn(
       `[dsh-kanban-mode] skills 服务不可用，跳过 ${SKILL_NAME} 内嵌 skill 注册`,
     );
-    return;
+    return undefined;
   }
   try {
-    await skills.register(buildKanbanTaskCreateSkillSpec());
+    const registered = await skills.register(buildKanbanTaskCreateSkillSpec());
+    return typeof registered === 'function'
+      ? (registered as () => void)
+      : undefined;
   } catch (error) {
     console.warn(
       `[dsh-kanban-mode] 注册 ${SKILL_NAME} 内嵌 skill 失败：${describeError(error)}`,
     );
+    return undefined;
   }
 }

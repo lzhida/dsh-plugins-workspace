@@ -13,7 +13,7 @@ import {
 } from './preset-def.ts';
 
 /**
- * 官方 standard 预设的行 id 顺序（DSH 0.2.2-rc.5，
+ * 官方 standard 预设的行 id 顺序（DSH 0.3.0-rc.2，
  * `@deepseek-ai/dsh-web-app/presets/standard.patch.yml`）。
  * 这份列表是「跟版探针」：上游增删行时本单测会失败，提示同步复刻。
  */
@@ -37,8 +37,9 @@ const STANDARD_ROW_IDS = [
   'tool-ask-user',
   'tool-todo',
   'tool-web',
+  'tool-cordis',
   'present',
-  'tool-office',
+  'tool-document',
   'tool-plugin-manager',
   'tool-plugin-market',
 ];
@@ -66,7 +67,7 @@ describe('dsh-kanban-mode 预设定义', () => {
     expect(KANBAN_PRESET_ORDER).toBe(2);
   });
 
-  it('行集是 standard 复刻 23 行加末尾看板上下文行', () => {
+  it('行集是 standard 复刻 24 行加末尾看板上下文行', () => {
     const rows = buildKanbanPresetConfig().plugins;
     expect(rows).toHaveLength(STANDARD_ROW_IDS.length + 1);
     expect(rows.map((row) => row.id)).toEqual([

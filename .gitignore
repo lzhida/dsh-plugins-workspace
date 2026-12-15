@@ -3,6 +3,9 @@ dist/
 coverage/
 plugins/dsh-anytype/client/index.js
 plugins/dsh-anytype/client/index.js.map
+# dsh-kanban 的 tsc 就地产物（tsc 以文件模式跑时会就地 emit .js，仓库只留 .ts 源）
+plugins/dsh-kanban/src/**/*.js
+plugins/dsh-kanban/scripts/*.js
 *.tsbuildinfo
 .eslintcache
 .agents/tmp/

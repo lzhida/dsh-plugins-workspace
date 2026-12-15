@@ -3,7 +3,8 @@
  * factory 注入的 require 解析 react，其余一律窄接口）。
  *
  * 形状对齐 plugins/dsh-llm-fallback/client/src/types.ts（同仓先例），
- * 目录/远端面取窄接口（兜底模型下拉消费 remote.session.modelCatalog）。
+ * 目录/远端面取窄接口（兜底模型下拉消费 remote.models.catalog()，
+ * 0.2.x 的 remote.session.modelCatalog() 保留为 legacy 回退级）。
  *
  * @module dsh-decision/client/types
  */
@@ -53,7 +54,7 @@ export type SlotsFace = {
   register(options: SlotOptions, component: unknown): () => void;
 };
 
-/** 宿主模型目录条目（remote.session.modelCatalog 的返回形状，窄接口）。 */
+/** 宿主模型目录条目（模型目录返回形状，窄接口）。 */
 export type CatalogModel = { id: string; name?: string | null };
 export type CatalogGroup = {
   id: string;
@@ -68,11 +69,30 @@ export type ModelCatalogResponse = {
   } | null;
 };
 
-/** remote.session 服务最小面（模型目录查询）。 */
+/**
+ * remote.session 服务最小面。
+ *
+ * 0.3.0-rc.2 起宿主把模型目录迁到 `models` Remote 命名空间
+ * （`remote.models.catalog()`），session 面不再提供 `modelCatalog`——
+ * 这里保留为**可选**的 legacy 回退级（0.2.x 宿主仍有效）。
+ */
 export type RemoteSessionFace = {
-  modelCatalog(): Promise<ModelCatalogResponse>;
+  modelCatalog?(): Promise<ModelCatalogResponse>;
 };
-export type RemoteFace = { session: RemoteSessionFace };
+
+/**
+ * remote.models 命名空间最小面（0.3.0-rc.2 的模型目录面）。
+ * 返回 RemoteResult 包装：成功为 `{ ok: true, value: { groups, failures } }`。
+ */
+export type ModelsNamespaceFace = {
+  catalog?(): Promise<ModelCatalogResponse>;
+};
+
+/** remote 服务最小面（模型目录数据源）。 */
+export type RemoteFace = {
+  models?: ModelsNamespaceFace;
+  session?: RemoteSessionFace;
+};
 
 /** 客户端插件上下文（effect 为可选——client fiber 上可用）。 */
 export type ClientContext = {

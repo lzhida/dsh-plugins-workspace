@@ -45,7 +45,8 @@ describe('dsh-kanban-mode 插件入口', () => {
     };
     expect(definition.id).toBe('kanban-mode');
     expect(definition.name).toBe('看板模式');
-    expect(definition.plugins).toHaveLength(24);
+    // 官方 standard 复刻 24 行（DSH 0.3.0-rc.2）+ 末尾看板上下文行。
+    expect(definition.plugins).toHaveLength(25);
   });
 
   it('apply 同时注册预设、内嵌 skill 与四个工具', async () => {
@@ -119,6 +120,53 @@ describe('dsh-kanban-mode 插件入口', () => {
     // 卸载期（cordis 调用 effect 注册的清理函数）逐个注销已注册工具。
     for (const cleanup of cleanups) cleanup();
     expect(disposed.sort()).toEqual([...KANBAN_TOOL_NAMES].sort());
+  });
+
+  it('插件卸载时注销宿主回交的预设与 skill（宿主 rc.2 起 register 返回注销函数）', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const released: string[] = [];
+    const cleanups: Array<() => void> = [];
+    await apply({
+      agentPresets: {
+        register: vi.fn().mockResolvedValue(() => {
+          released.push('preset');
+        }),
+      },
+      skills: {
+        register: vi.fn().mockResolvedValue(() => {
+          released.push('skill');
+        }),
+      },
+      tools: { register: vi.fn(() => () => {}) },
+      effect: (fn: () => (() => void) | void) => {
+        const cleanup = fn();
+        if (typeof cleanup === 'function') cleanups.push(cleanup);
+      },
+    });
+    // 注册期只注册不注销。
+    expect(released).toEqual([]);
+    // 卸载期逐个释放宿主回交的注销函数（否则热重载后同 id 再注册会撞 Duplicate）。
+    for (const cleanup of cleanups) cleanup();
+    expect(released.sort()).toEqual(['preset', 'skill']);
+  });
+
+  it('宿主未回交注销函数时卸载不报错（旧宿主形状）', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const cleanups: Array<() => void> = [];
+    await apply({
+      agentPresets: { register: vi.fn().mockResolvedValue(undefined) },
+      skills: { register: vi.fn().mockResolvedValue(undefined) },
+      tools: { register: vi.fn(() => () => {}) },
+      effect: (fn: () => (() => void) | void) => {
+        const cleanup = fn();
+        if (typeof cleanup === 'function') cleanups.push(cleanup);
+      },
+    });
+    expect(() => {
+      for (const cleanup of cleanups) cleanup();
+    }).not.toThrow();
   });
 
   it('agentPresets 服务缺失时预设跳过但 skill 与工具照常注册', async () => {

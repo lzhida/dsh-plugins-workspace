@@ -269,10 +269,15 @@ describe('dsh-vitepress md watcher', () => {
    * 假时钟只推进虚拟时间；轮询里的真实 fs I/O 需要事件轮转才能完成，
    * 所以每轮 `advanceTimersByTimeAsync` 都是一次真实 await，循环推进直到
    * 条件满足或预算耗尽。
+   *
+   * 预算按「事件轮转次数」计：每轮只给一次轮转机会，而一次轮转要等真实
+   * fs 回调落地。全仓并行跑测试时 fs 回调可能被压后，60 轮不够用（曾偶发
+   * `changes[0]` 为 undefined），因此放宽到 200 轮——虚拟时间仍只有 10s，
+   * 但给了真实 I/O 足够的事件轮转次数。
    */
   async function advanceUntil(
     check: () => boolean,
-    budget = 60,
+    budget = 200,
   ): Promise<void> {
     for (let i = 0; i < budget && !check(); i += 1) {
       await vi.advanceTimersByTimeAsync(50);

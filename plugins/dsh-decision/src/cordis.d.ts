@@ -10,6 +10,10 @@
  * 运行时由宿主注入该服务；缺失时 ask-gate 抛可操作错误而不是静默降级。
  */
 
+// 加载宿主 `dsh-agent` 的类型增强（`Events` 上的 `agent/created` 等事件签名）。
+// 相对模块增强需要同一个 Program 里更早出现的模块文件引一次该宿主包，否则
+// 调用点 `ctx.on('agent/created', ...)` 会报 `Property 'on' does not exist`。
+import type {} from '@deepseek-ai/dsh-agent';
 import type { UserQuestionsLike } from './core/user-questions.ts';
 
 declare module '@deepseek-ai/cordis' {

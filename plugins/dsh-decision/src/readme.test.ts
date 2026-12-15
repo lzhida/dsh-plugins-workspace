@@ -68,16 +68,16 @@ describe('dsh-decision README', () => {
   it('包含 e2e 契约装载日志行与工具注册行', () => {
     expect(readme).toContain(`[${askGateName}] plugin loaded`);
     expect(readme).toContain(
-      `[${askGateName}] registered 1 tool (${ASK_USER_QUESTION_TOOL})`,
+      `[${askGateName}] registered 1 tool (${ASK_USER_QUESTION_TOOL}) in root scope + every agent scope`,
     );
   });
 
-  it('让位样例与包内 patch 一致（出厂 tool-ask-user 停用）', () => {
-    expect(readme).toContain('- id: tool-ask-user');
-    expect(readme).toContain('disabled: true');
-    // 让位按 profile 生效，README 必须写明「每个想启用的 profile 重复该步骤」
-    expect(readme).toContain('每个装了本包的 profile 都自动让位');
+  it('接管说明与包内 patch 一致（不再声明 tool-ask-user 让位行）', () => {
+    expect(readme).not.toContain('- id: tool-ask-user\n  disabled: true');
+    // 接管随包生效，但启用门控是 per-profile 配置
+    expect(readme).toContain('每个装了本包的 profile 都自动接管');
     expect(readme).toContain('每个想启用的 profile');
+    expect(readme).toContain('agent/created');
   });
 
   it('配置字段表列出全部五个可编辑字段', () => {
@@ -161,7 +161,7 @@ describe('dsh-decision README', () => {
     expect(readme).toContain('volatileField()');
     expect(readme).toContain('desc(en, zh)');
     // 让位规则对新增成员同样适用
-    expect(readme).toContain('接管别的工具名时要一并让位');
+    expect(readme).toContain('接管别的工具名时同样用作用域遮蔽');
   });
 
   it('已知限制显著写明三条边界（timed 模式 / 误答风险 / 不受 llm-fallback 保护）', () => {

@@ -327,28 +327,30 @@ describe('DecisionCard page view', () => {
   });
 
   it('兜底模型下拉：第一项是会话当前模型，其余按 provider 分组（显示名优先）', async () => {
-    const session = {
-      modelCatalog: async () => ({
-        ok: true,
-        value: {
-          groups: [
-            {
-              id: 'anthropic',
-              name: 'Anthropic',
-              models: [
-                { id: 'claude-sonnet-4', name: 'Claude Sonnet 4' },
-                { id: 'claude-opus-4', name: null },
-              ],
-            },
-            {
-              id: 'deepseek',
-              models: [{ id: 'deepseek-chat', name: 'DeepSeek Chat' }],
-            },
-          ],
-        },
-      }),
+    const remote = {
+      models: {
+        catalog: async () => ({
+          ok: true,
+          value: {
+            groups: [
+              {
+                id: 'anthropic',
+                name: 'Anthropic',
+                models: [
+                  { id: 'claude-sonnet-4', name: 'Claude Sonnet 4' },
+                  { id: 'claude-opus-4', name: null },
+                ],
+              },
+              {
+                id: 'deepseek',
+                models: [{ id: 'deepseek-chat', name: 'DeepSeek Chat' }],
+              },
+            ],
+          },
+        }),
+      },
     };
-    render(<DecisionCard scope={makeScope()} session={session} />);
+    render(<DecisionCard scope={makeScope()} remote={remote} />);
     const select = screen.getByRole('combobox', {
       name: t('field.fallbackRoute'),
     }) as HTMLSelectElement;
@@ -373,18 +375,20 @@ describe('DecisionCard page view', () => {
       void ops;
       void revision;
     });
-    const session = {
-      modelCatalog: async () => ({
-        ok: true,
-        value: {
-          groups: [
-            {
-              id: 'deepseek',
-              models: [{ id: 'deepseek-chat', name: 'DeepSeek Chat' }],
-            },
-          ],
-        },
-      }),
+    const remote = {
+      models: {
+        catalog: async () => ({
+          ok: true,
+          value: {
+            groups: [
+              {
+                id: 'deepseek',
+                models: [{ id: 'deepseek-chat', name: 'DeepSeek Chat' }],
+              },
+            ],
+          },
+        }),
+      },
     };
     render(
       <DecisionCard
@@ -395,7 +399,7 @@ describe('DecisionCard page view', () => {
             fallbackModel: 'deepseek-chat',
           },
         })}
-        session={session}
+        remote={remote}
       />,
     );
     const select = screen.getByRole('combobox', {
@@ -423,20 +427,22 @@ describe('DecisionCard page view', () => {
       void ops;
       void revision;
     });
-    const session = {
-      modelCatalog: async () => ({
-        ok: true,
-        value: {
-          groups: [
-            {
-              id: 'deepseek',
-              models: [{ id: 'deepseek-chat', name: 'DeepSeek Chat' }],
-            },
-          ],
-        },
-      }),
+    const remote = {
+      models: {
+        catalog: async () => ({
+          ok: true,
+          value: {
+            groups: [
+              {
+                id: 'deepseek',
+                models: [{ id: 'deepseek-chat', name: 'DeepSeek Chat' }],
+              },
+            ],
+          },
+        }),
+      },
     };
-    render(<DecisionCard scope={makeScope({ mutate })} session={session} />);
+    render(<DecisionCard scope={makeScope({ mutate })} remote={remote} />);
     const select = screen.getByRole('combobox', {
       name: t('field.fallbackRoute'),
     }) as HTMLSelectElement;
@@ -463,14 +469,16 @@ describe('DecisionCard page view', () => {
 
   it('目录加载失败时给出错误文案与重试按钮', async () => {
     let attempts = 0;
-    const session = {
-      modelCatalog: async () => {
-        attempts += 1;
-        if (attempts === 1) throw new Error('catalog unavailable');
-        return { ok: true, value: { groups: [] } };
+    const remote = {
+      models: {
+        catalog: async () => {
+          attempts += 1;
+          if (attempts === 1) throw new Error('catalog unavailable');
+          return { ok: true, value: { groups: [] } };
+        },
       },
     };
-    render(<DecisionCard scope={makeScope()} session={session} />);
+    render(<DecisionCard scope={makeScope()} remote={remote} />);
     await screen.findByText(t('fallback.catalogError'));
     const retry = screen.getByRole('button', {
       name: t('fallback.catalogRetry'),

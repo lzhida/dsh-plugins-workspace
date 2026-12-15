@@ -40,7 +40,7 @@ import {
   startVerify,
   type VerifyStatus,
 } from '../lib/verify.ts';
-import type { CardProps, ConfigScope, RemoteSessionFace } from '../types.ts';
+import type { CardProps, ConfigScope, RemoteFace } from '../types.ts';
 import { Badge } from './ui/badge.tsx';
 import { Button } from './ui/button.tsx';
 import {
@@ -54,8 +54,8 @@ import {
 export interface DecisionCardProps extends CardProps {
   /** configForms scope（plugin.tsx 注入）。 */
   scope: ConfigScope;
-  /** remote.session 服务（模型目录数据源；缺失时下拉只剩默认项）。 */
-  session?: RemoteSessionFace;
+  /** remote 服务（模型目录数据源；缺失时下拉只剩默认项）。 */
+  remote?: RemoteFace;
 }
 
 /** 渲染入口（summary 视图不进 hooks——保持 llm-fallback 同款守卫）。 */
@@ -84,7 +84,7 @@ function DecisionCardPage(props: DecisionCardProps): React.ReactElement {
   const [verifyStatus, setVerifyStatus] = React.useState<VerifyStatus>(
     INITIAL_VERIFY_STATUS,
   );
-  const { cat, reload } = useModelCatalog(props.session);
+  const { cat, reload } = useModelCatalog(props.remote);
 
   React.useEffect(() => {
     const unsubscribe = scope.subscribe(() => setSnap(scope.getSnapshot()));

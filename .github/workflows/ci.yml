@@ -26,8 +26,9 @@ jobs:
       # 单个 Node 版本失败不取消其余版本，完整暴露兼容性问题
       fail-fast: false
       matrix:
-        # 22 = engines 下限；24 = 当前 LTS
-        node: [22, 24]
+        # 24 = engines 下限（与宿主 dsh 0.3.0-rc.2 的 engines.node 对齐：
+        # ^24.22.3 || >=26.13.1）；26 = 当前主线
+        node: [24, 26]
     steps:
       - uses: actions/checkout@v4
 

@@ -2,7 +2,7 @@
  * 「看板模式」预设定义。
  *
  * 形态：逐行复刻 DSH 官方 standard 预设（`@deepseek-ai/dsh-web-app/presets/standard.patch.yml`，
- * 本机版本 0.2.2-rc.5）的 `config.plugins` 行集，末尾追加一行看板上下文入口。
+ * 本机版本 0.3.0-rc.2）的 `config.plugins` 行集，末尾追加一行看板上下文入口。
  *
  * 复刻口径（跟版策略见 docs/standard-preset-replica.md）：
  *   - 行 id、行名、行内 config 逐行照抄官方 standard；persona 的 prefix 换成看板
@@ -113,7 +113,7 @@ const KANBAN_PERSONA_PREFIX = `You are a coding agent powered by the {{model}} m
  * 官方 standard 预设的行集（逐行复刻）。
  *
  * 每次调用返回全新对象，避免调用方改行时污染共享常量。
- * @returns standard 行集的副本（23 行）。
+ * @returns standard 行集的副本（24 行）。
  */
 export function standardPluginRows(): PresetPluginRow[] {
   return [
@@ -142,14 +142,10 @@ export function standardPluginRows(): PresetPluginRow[] {
       disabled: jsExpr("process.platform !== 'win32'"),
     },
     // 文件读写与检索。
-    {
-      id: 'tool-fs',
-      name: '@deepseek-ai/dsh-tool-fs',
-      config: {
-        // Set false to drop the apply_patch tool beside edit.
-        applyPatch: false,
-      },
-    },
+    // 0.3.0-rc.2 的官方 standard 不再给 tool-fs 传 config（apply_patch 工具
+    // 默认随 edit 一同提供），复刻必须逐行照抄——保留旧版的 applyPatch:false
+    // 会让本预设比官方少一个工具，属未登记的复刻偏差。
+    { id: 'tool-fs', name: '@deepseek-ai/dsh-tool-fs' },
     {
       id: 'tool-fs-search',
       name: '@deepseek-ai/dsh-tool-fs-search',
@@ -294,8 +290,11 @@ export function standardPluginRows(): PresetPluginRow[] {
       name: '@deepseek-ai/dsh-tool-web',
       config: { fetch: true, searchTimeoutMs: 60000 },
     },
+    // cordis 控制工具（0.3.0-rc.2 新增行）。
+    { id: 'tool-cordis', name: '@deepseek-ai/dsh-tool-cordis' },
     { id: 'present', name: '@deepseek-ai/dsh-tool-present' },
-    { id: 'tool-office', name: '@deepseek-ai/dsh-tool-office' },
+    // 0.3.0-rc.2 起官方 office 工具包改名为 dsh-tool-document（行 id 同步改名）。
+    { id: 'tool-document', name: '@deepseek-ai/dsh-tool-document' },
     // 插件管理（官方 standard 在没有 profileContext 时禁用；官方插件市场始终禁用）。
     {
       id: 'tool-plugin-manager',

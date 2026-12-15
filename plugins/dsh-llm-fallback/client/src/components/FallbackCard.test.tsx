@@ -10,12 +10,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { DICT } from '../dict.ts';
 import { DEFAULT_TIME_WINDOW_RULES } from '../lib/settings.ts';
 import { FallbackCard } from './FallbackCard.tsx';
-import type {
-  ConfigSnapshot,
-  MutationOp,
-  RemoteSessionFace,
-  TFn,
-} from '../types.ts';
+import type { ConfigSnapshot, MutationOp, RemoteFace, TFn } from '../types.ts';
 
 /** Radix ScrollArea 依赖 ResizeObserver（jsdom 未实现），空实现垫片。 */
 class ResizeObserverStub {
@@ -97,30 +92,34 @@ function fakeScope(initial: Partial<ConfigSnapshot> = {}): {
   };
 }
 
-/** remote.session 假体：单 provider 单模型目录。 */
-function fakeSession(): RemoteSessionFace {
+/** remote 假体：单 provider 单模型目录（0.3.0-rc.2 的 models 命名空间面）。 */
+function fakeRemote(): RemoteFace {
   return {
-    modelCatalog: async () => ({
-      ok: true,
-      value: {
-        groups: [{ id: 'prov', models: [{ id: 'm1', name: 'Model One' }] }],
-      },
-    }),
+    models: {
+      catalog: async () => ({
+        ok: true,
+        value: {
+          groups: [{ id: 'prov', models: [{ id: 'm1', name: 'Model One' }] }],
+        },
+      }),
+    },
   };
 }
 
 /**
- * remote.session 假体（可定制）：groups + failures 可注入,ok=false 模拟
+ * remote 假体（可定制）：groups + failures 可注入,ok=false 模拟
  * 目录加载失败(stale 判定的"不误标"路径)。failures 条目 = 宿主把
  * listModels 抛错的 provider 隔离进 failures 而非 groups 的形态。
  */
-function fakeSessionOf(
+function fakeRemoteOf(
   groups: Array<{ id: string; models: Array<{ id: string; name?: string }> }>,
   failures: Array<{ id: string; name: string; message: string }> = [],
   ok = true,
-): RemoteSessionFace {
+): RemoteFace {
   return {
-    modelCatalog: async () => ({ ok, value: { groups, failures } }),
+    models: {
+      catalog: async () => ({ ok, value: { groups, failures } }),
+    },
   };
 }
 
@@ -160,12 +159,7 @@ describe('FallbackCard 渲染', () => {
   it('summary 视图只渲染一句话说明,不渲染表单', async () => {
     const { scope } = fakeScope();
     const div = mount(
-      <FallbackCard
-        t={t}
-        scope={scope}
-        session={fakeSession()}
-        view="summary"
-      />,
+      <FallbackCard t={t} scope={scope} remote={fakeRemote()} view="summary" />,
     );
     await waitFor(() => div.textContent !== '');
     expect(div.textContent).toBe(t('intro'));
@@ -175,7 +169,7 @@ describe('FallbackCard 渲染', () => {
   it('非 ready 快照渲染载入/不可用文案', async () => {
     const { scope } = fakeScope({ status: 'loading' });
     const div = mount(
-      <FallbackCard t={t} scope={scope} session={fakeSession()} />,
+      <FallbackCard t={t} scope={scope} remote={fakeRemote()} />,
     );
     await waitFor(() => div.textContent === t('loading'));
     expect(div.textContent).toBe(t('loading'));
@@ -184,7 +178,7 @@ describe('FallbackCard 渲染', () => {
   it('勾选模型 → 脏状态 → 保存调用 mutate 携带 8 个 op(含时间窗)与正确 revision', async () => {
     const fake = fakeScope();
     const div = mount(
-      <FallbackCard t={t} scope={fake.scope} session={fakeSession()} />,
+      <FallbackCard t={t} scope={fake.scope} remote={fakeRemote()} />,
     );
     // 目录加载完成(模型名出现)
     await waitFor(() =>
@@ -231,7 +225,7 @@ describe('FallbackCard 渲染', () => {
   it('熔断开关关闭时隐藏递增上限与观察期两个数值行,开启时恢复显示', async () => {
     const fake = fakeScope();
     const div = mount(
-      <FallbackCard t={t} scope={fake.scope} session={fakeSession()} />,
+      <FallbackCard t={t} scope={fake.scope} remote={fakeRemote()} />,
     );
     // 默认开启熔断 → 两个数值行可见
     await waitFor(() => div.textContent!.includes(t('cooldownBreakerCapMs')));
@@ -256,7 +250,7 @@ describe('FallbackCard 渲染', () => {
   it('时间窗开关开启时自动填入官方预置模板,保存载荷同步携带(冲突检测同链路)', async () => {
     const fake = fakeScope();
     const div = mount(
-      <FallbackCard t={t} scope={fake.scope} session={fakeSession()} />,
+      <FallbackCard t={t} scope={fake.scope} remote={fakeRemote()} />,
     );
     await waitFor(() => div.textContent!.includes(t('timeWindowEnabled')));
     // 时间窗开关(aria-label 与冷却/总开关区分)
@@ -300,7 +294,7 @@ describe('FallbackCard 渲染', () => {
       },
     });
     const div = mount(
-      <FallbackCard t={t} scope={fake.scope} session={fakeSession()} />,
+      <FallbackCard t={t} scope={fake.scope} remote={fakeRemote()} />,
     );
     await waitFor(() => div.textContent!.includes(t('twInvalid')));
     // 非法态直接可见(保存闸提示);点击保存 → 不产生 mutate
@@ -316,7 +310,7 @@ describe('FallbackCard 渲染', () => {
   it('草稿期间快照 revision 变化 → 保存显示冲突文案', async () => {
     const fake = fakeScope();
     const div = mount(
-      <FallbackCard t={t} scope={fake.scope} session={fakeSession()} />,
+      <FallbackCard t={t} scope={fake.scope} remote={fakeRemote()} />,
     );
     await waitFor(() =>
       Boolean(
@@ -347,7 +341,7 @@ describe('FallbackCard 渲染', () => {
   it('只读连接:保存按钮禁用并显示只读文案', async () => {
     const { scope } = fakeScope({ writable: false });
     const div = mount(
-      <FallbackCard t={t} scope={scope} session={fakeSession()} />,
+      <FallbackCard t={t} scope={scope} remote={fakeRemote()} />,
     );
     await waitFor(() => div.textContent!.includes(t('readonly')));
     const saveButton = [...div.querySelectorAll('button')].find(
@@ -359,7 +353,7 @@ describe('FallbackCard 渲染', () => {
   it('失效条目渲染失效徽标,有效条目不标;显示名实时取目录 name', async () => {
     const { scope } = fakeScope({ value: QUEUE_WITH_GHOST });
     const div = mount(
-      <FallbackCard t={t} scope={scope} session={fakeSession()} />,
+      <FallbackCard t={t} scope={scope} remote={fakeRemote()} />,
     );
     // 两条候选都渲染且目录名已解析:'Model One' 来自目录异步加载
     // (idle→loading→ready 经 effect + 微任务链),只等队列渲染(prov/ghost)
@@ -386,11 +380,7 @@ describe('FallbackCard 渲染', () => {
   it('目录加载失败(ok=false)→ 不标失效(不误标)', async () => {
     const { scope } = fakeScope({ value: QUEUE_WITH_GHOST });
     const div = mount(
-      <FallbackCard
-        t={t}
-        scope={scope}
-        session={fakeSessionOf([], [], false)}
-      />,
+      <FallbackCard t={t} scope={scope} remote={fakeRemoteOf([], [], false)} />,
     );
     // 队列照常渲染(条目文本回退路由键)
     await waitFor(() => div.textContent!.includes('prov/ghost'));
@@ -402,7 +392,7 @@ describe('FallbackCard 渲染', () => {
   it('一键清理:失效条目从队列移除并变脏,保存载荷不含失效项', async () => {
     const fake = fakeScope({ value: QUEUE_WITH_GHOST });
     const div = mount(
-      <FallbackCard t={t} scope={fake.scope} session={fakeSession()} />,
+      <FallbackCard t={t} scope={fake.scope} remote={fakeRemote()} />,
     );
     await waitFor(() =>
       Boolean(
@@ -439,7 +429,7 @@ describe('FallbackCard 渲染', () => {
   it('保存路径剔除:用户编辑其他字段时直接保存,写入载荷自动不含失效项', async () => {
     const fake = fakeScope({ value: QUEUE_WITH_GHOST });
     const div = mount(
-      <FallbackCard t={t} scope={fake.scope} session={fakeSession()} />,
+      <FallbackCard t={t} scope={fake.scope} remote={fakeRemote()} />,
     );
     await waitFor(() => div.textContent!.includes('prov/ghost'));
     // 用户切换 enabled 开关(与失效项无关的编辑)→ dirty
@@ -466,7 +456,7 @@ describe('FallbackCard 渲染', () => {
   it('候选级参数覆盖:行内编辑力度/上限 → 保存载荷随链项携带,清空则不带键', async () => {
     const fake = fakeScope({ value: QUEUE_WITH_GHOST });
     const div = mount(
-      <FallbackCard t={t} scope={fake.scope} session={fakeSession()} />,
+      <FallbackCard t={t} scope={fake.scope} remote={fakeRemote()} />,
     );
     await waitFor(() => div.textContent!.includes('prov/m1'));
     // 行内两个输入(力度/上限),aria-label 与 t() 键对齐
@@ -527,7 +517,7 @@ describe('FallbackCard 渲染', () => {
       },
     });
     const div = mount(
-      <FallbackCard t={t} scope={fake.scope} session={fakeSession()} />,
+      <FallbackCard t={t} scope={fake.scope} remote={fakeRemote()} />,
     );
     await waitFor(() => div.textContent!.includes('prov/m1'));
     const effortInput = div.querySelector(
@@ -561,7 +551,7 @@ describe('FallbackCard 渲染', () => {
   it('候选级参数覆盖:无效数字输入归为未配置(不上屏错误值)', async () => {
     const fake = fakeScope({ value: QUEUE_WITH_GHOST });
     const div = mount(
-      <FallbackCard t={t} scope={fake.scope} session={fakeSession()} />,
+      <FallbackCard t={t} scope={fake.scope} remote={fakeRemote()} />,
     );
     await waitFor(() => div.textContent!.includes('prov/m1'));
     const capInput = div.querySelector(
@@ -615,7 +605,7 @@ describe('FallbackCard 渲染', () => {
     );
     const fake = fakeScope({ value: QUEUE_WITH_GHOST });
     const div = mount(
-      <FallbackCard t={t} scope={fake.scope} session={fakeSession()} />,
+      <FallbackCard t={t} scope={fake.scope} remote={fakeRemote()} />,
     );
     // 面板渲染:今日计数 + 事故徽标 + 最近切换事件。
     await waitFor(() => div.textContent!.includes(t('runtimeTitle')));

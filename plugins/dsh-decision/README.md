@@ -27,7 +27,7 @@ dsh 的**决策域组合包**：把「需要人拍板的决策点」做成可插
 - 🛟 **一律 fail-open**——低置信、模型不可用、超时、解析失败、建议答案没覆盖全部问题，任何一种情况都放行真实提问，绝不因为门控把用户挡在门外
 - 🧾 **落账可核查**——每次门控判定都写 `presentationMeta{confidence, decision, rationale}`，`decision` 取 `auto-answered` / `passed-through`；**降级**时 `rationale` 记录真实降级信号（`route-not-configured` / `model-error` / `timeout` / `aborted` / `llm-unavailable` / `route-invalid` / `no-json-object` 等），**低置信放行**时 `rationale` 记录模型的 `reason`（评估本身成功，只是把握度不够）
 - 🔌 **纯旁路决策调用**——决策评估不写会话、不注册 MessageSourceMap、不经宿主 agent 状态机，失败不抛穿、只降级放行
-- 🧩 **让位式接管**——通过包内 `cordis.patch.yml` 让位出厂 `@deepseek-ai/dsh-tool-ask-user` 行，避免同名工具重复注册；门控关闭时用户侧行为与出厂无差别
+- 🧩 **作用域遮蔽式接管**——在根作用域与每个 agent 作用域各注册一份同名提问工具，遮蔽出厂预设作用域里的 `tool-ask-user` 行（不需要停用出厂行）；门控关闭时用户侧行为与出厂无差别
 
 ## 工作原理
 
@@ -53,33 +53,32 @@ pnpm install                                                    # 仓库根，�
 dsh plugin add link:<仓库绝对路径>/plugins/dsh-decision       # link: 必须是绝对路径
 ```
 
-包内 `dsh.bundle.patch`（`./cordis.patch.yml`）声明使其自动进入 profile 层，并**同时完成让位**（见下节），无需 overlay 注入。本包是 TS 源码入口（`main: src/index.ts`，依赖 Node 原生 type-stripping），**只支持 `link:` 安装**；实体安装（git / npm / tarball）会被 Node 以 `ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING` 拒绝。
+包内 `dsh.bundle.patch`（`./cordis.patch.yml`）声明使其自动进入 profile 层，并**自动完成接管**（见下节），无需 overlay 注入。本包是 TS 源码入口（`main: src/index.ts`，依赖 Node 原生 type-stripping），**只支持 `link:` 安装**；实体安装（git / npm / tarball）会被 Node 以 `ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING` 拒绝。
 
 ### 安装验证
 
 1. 启动日志出现 `[ask-gate] plugin loaded`；
-2. 紧接着出现 `[ask-gate] registered 1 tool (ask_user_question)`；
+2. 紧接着出现 `[ask-gate] registered 1 tool (ask_user_question) in root scope + every agent scope`；
 3. 设置 → 插件 → `@zhidal/dsh-decision` 详情页能看到本插件的配置卡（`enabled` / `decisionProvider` / `decisionModel` / `confidenceThreshold` / `decisionTimeoutMs`）。
 
-### 让位出厂提问工具行
+### 接管出厂提问工具（作用域遮蔽）
 
-宿主工具注册面（`ToolRuntime.register`）语义：**同一层内重复注册同名工具会直接失败**。本行要接管模型侧的 `ask_user_question`，必须让出厂行 `@deepseek-ai/dsh-tool-ask-user`（出厂预设里的 `- id: tool-ask-user`）停用，否则两行争抢同一个工具名。
+宿主工具注册面（`ToolsService.register`）语义：**同一作用域内重复注册同名工具会直接失败**；不同作用域之间则是「近层遮蔽远层」的层叠关系。出厂提问工具挂在**预设作用域**（出厂预设的 `plugins` 列表里），`ask-gate` 行因此在两处注册同一份工具定义：
 
-让位声明**已内置在包内** `cordis.patch.yml`：
+- **根作用域**：`ctx.tools.register(tool)`，供没有 agent 作用域上下文的调用方使用；根作用域已有同名工具时只打印 `root-scope registration skipped` 告警、不失败；
+- **每个 agent 作用域**：监听 `agent/created`，在 `agent.ctx.tools.register(tool)` 里注册同一份定义。agent 作用域是预设作用域的子级，所以 agent 内的模型始终看到本行这份工具定义（`ask-gate` 的 header / options 描述）。注册随 agent 作用域销毁由 cordis 自动撤销。
+
+包内 `cordis.patch.yml` **不再**声明让位行——顶层没有 `tool-ask-user` 这个 id，`- id: tool-ask-user / disabled: true` 既关不掉预设里的行，又会留下 `patch: entry "tool-ask-user" not found` 警告：
 
 ```yaml
 - insert:
     - id: ask-gate
       name: './src/entries/ask-gate.ts'
     - id: decision-tools
-      name: './src/entries/decision-tools.ts'
-
-# 让位：出厂提问工具行停用，由 ask-gate 行接管同名工具面。
-- id: tool-ask-user
-  disabled: true
+      name: '@zhidal/dsh-decision/decision-tools'
 ```
 
-让位随包安装生效，**每个装了本包的 profile 都自动让位**；但「启用门控」是 per-profile 的配置，需要在每个想启用的 profile 里各配一次（见[配置](#配置)）。
+接管随包安装生效，**每个装了本包的 profile 都自动接管**；但「启用门控」是 per-profile 的配置，需要在每个想启用的 profile 里各配一次（见[配置](#配置)）。
 
 > profile 侧**不要**再写这些行的 `insert:`——重复声明会让同一插件被实例化两次、同名工具注册两次。profile 只用 `- id: ask-gate` + `config` 覆盖配置。
 
@@ -224,11 +223,21 @@ dsh plugin add link:<仓库绝对路径>/plugins/dsh-decision       # link: 必�
        - id: ask-gate
          name: './src/entries/ask-gate.ts'
        - id: tool-gate
-         name: './src/entries/tool-gate.ts'
+         name: '@zhidal/dsh-decision/tool-gate'
    ```
 
+   **新行一律用子路径说明符**（`@zhidal/dsh-decision/<入口>`），不要用相对路径：
+   DSH 0.3.0-rc.2 的 `client-modules` 要求「一个声明了 `dsh.client` 的包只能有
+   一个活跃 client source」，相对路径行会把最近祖先 `package.json` 当属主，
+   同包两行都用相对路径 = 两个 client source = 组合失败（宿主直接抛
+   `package @zhidal/dsh-decision resolves from multiple active Loader sources`）。
+   宿主口径：**浏览器半侧只挂在说明符恰为裸包名的那一行**——本包的 client 半侧
+   挂在根行 `ask-gate`（相对路径）上，其余行走子路径说明符，既不带半侧也不与
+   根行冲突。子路径须在 `package.json` 的 `exports` 里补上对应条目
+   （`"./decision-tools": "./src/entries/decision-tools.ts"`）。
+
 3. **复用共用件**：`src/core/config.ts`（配置面与 volatile 支持）、`src/core/decision.ts`（决策调用 / 响应解析 / 阈值判定，**与决策点无关**）、`src/core/user-questions.ts`（宿主 `userQuestions` 的本地最小类型面）；决策点特有的映射与 meta 构建放 `src/services/<决策点>-gate.ts`；
-4. **接管别的工具名时要一并让位**：像 `ask-gate` 让位 `tool-ask-user` 一样，在包内 `cordis.patch.yml` 追加 `- id: <出厂行 id> / disabled: true`；
+4. **接管别的工具名时同样用作用域遮蔽**：在根作用域注册一份，并在 `agent/created` 里往每个 agent 作用域再注册一份（参照 `ask-gate`）；不要写 `- id: <出厂行 id> / disabled: true`——顶层通常没有该 id，只会触发 `patch: entry not found`；
 5. **新增配置字段**：加进 `src/core/config.ts` 的 `Config`——**每个可编辑字段都必须包 `volatileField()`**（否则设置面板会把该插件整块丢弃），并用 `desc(en, zh)` 给双语描述；
 6. **成员命名**：一律 `<决策点>-gate`；决策 core 不感知决策点，新增成员不应改动 `src/core/decision.ts` 的判定语义。
 
@@ -280,8 +289,8 @@ dsh plugin add link:<仓库绝对路径>/plugins/dsh-decision       # link: 必�
 ## 故障排查
 
 - **提问照常弹卡片、从不自动作答**：按顺序查——`enabled` 是否为 `true`；`decisionProvider` / `decisionModel` 是否都非空；`confidenceThreshold` 是否高过决策模型实际给出的置信度；实例日志里搜 `[ask-gate] decision ` 看走的哪条出口：`decision below threshold` 表示评估成功但把握度不够（调低阈值或换更明确的模型）；`decision degraded (` 括号里是真实降级信号——`route-not-configured` 说明路由没配、`model-error` 说明模型名/网关不对、`timeout` 说明超时太短、`no-json-object` 等解析信号说明模型没吐出可解析的 JSON。
-- **启动即报 `host userQuestions service is unavailable`**：让位已生效但宿主 `userQuestions` 服务缺失——宿主版本不支持或该服务被停用，本行无法自行提供提问通道。
-- **启动报同名工具重复注册**：让位没生效（包内 `cordis.patch.yml` 未被加载，或 profile 侧又写了一份 `insert:`）。查 profile 补丁层里有没有多余的 `- id: ask-gate / insert:`。
+- **启动即报 `host userQuestions service is unavailable`**：接管已生效但宿主 `userQuestions` 服务缺失——宿主版本不支持或该服务被停用，本行无法自行提供提问通道。
+- **agent 作用域注册同名工具时告警（`agent-scope registration failed`）**：另一个插件行抢先注册了 `ask_user_question`——查 profile 补丁层有没有多余的 `- id: ask-gate / insert:`（重复声明会让同一插件实例化两次）；根作用域同名冲突只告警 `root-scope registration skipped`，不影响 agent 作用域接管。
 - **决策模型返回了 JSON 却仍放行**：解析要求**单个** JSON 对象（允许 ```json 围栏）；答案还必须**按 id 覆盖全部问题**，覆盖不全会被判 `answers-incomplete` 放行；选项题的 `selected` 必须是选项 `label` 的原值，白名单外的 label 会被过滤，过滤后为空且无 `custom` 视为没被回答。
 - **改了配置不生效**：确认改的是**该 profile** 的补丁层条目 `- id: ask-gate` 的 `config`；开启 HMR 的 profile 即时生效，headless / sdk / acp 这类关掉 HMR 的 profile 需要重启宿主实例。
 
