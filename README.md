@@ -2,7 +2,9 @@
 
 [English](./README.en.md) | 简体中文
 
-[dsh](https://www.npmjs.com/package/@deepseek-ai/dsh)(DeepSeek Harness)插件仓库——TypeScript + cordis 插件 monorepo。当前收录七个包:[@zhidal/dsh-llm-fallback](./plugins/dsh-llm-fallback/README.md)与 [@zhidal/dsh-patent](./plugins/dsh-patent/README.md)(已发布 npm)、[@zhidal/dsh-victauri](./plugins/dsh-victauri/README.md)(构建式发行,首发版本)、任务看板三件套 [@zhidal/dsh-kanban](./plugins/dsh-kanban/README.md) / [@zhidal/dsh-kanban-mode](./plugins/dsh-kanban-mode/README.md) / [@zhidal/dsh-kanban-bundle](./plugins/dsh-kanban-bundle/README.md)(首发版本)与内部私有包 [@zhidal/dsh-anytype](./plugins/dsh-anytype/README.md)(private,未发布);公开包均为构建式发行,入口为 esbuild 打包的 dist。
+[dsh](https://www.npmjs.com/package/@deepseek-ai/dsh)(DeepSeek Harness)插件仓库——TypeScript + cordis 插件 monorepo。当前收录 11 个包:6 个公开包 [@zhidal/dsh-llm-fallback](./plugins/dsh-llm-fallback/README.md)与 [@zhidal/dsh-patent](./plugins/dsh-patent/README.md)(已发布 npm)、[@zhidal/dsh-victauri](./plugins/dsh-victauri/README.md)(构建式发行,首发版本)、任务看板三件套 [@zhidal/dsh-kanban](./plugins/dsh-kanban/README.md) / [@zhidal/dsh-kanban-mode](./plugins/dsh-kanban-mode/README.md) / [@zhidal/dsh-kanban-bundle](./plugins/dsh-kanban-bundle/README.md)(首发版本),以及 5 个内部私有包 [@zhidal/dsh-anytype](./plugins/dsh-anytype/README.md) / [@zhidal/dsh-decision](./plugins/dsh-decision/README.md) / [@zhidal/dsh-guided-goal](./plugins/dsh-guided-goal/README.md) / [@zhidal/dsh-open-design](./plugins/dsh-open-design/README.md) / [@zhidal/dsh-vitepress](./plugins/dsh-vitepress/README.md)(private,未发布 npm);公开包均为构建式发行,入口为 esbuild 打包的 dist。
+
+> **项目状态**:本仓库是个人开发/实验项目,代码主要为开源共享而公开。**不保证持续维护**,Issue / PR 不一定会被处理;各包 API 与插件行为**可能随时发生破坏性变更**(包括 patch / minor 版本),不承诺向后兼容。生产环境使用请自行评估风险并锁定依赖版本。
 
 > **纯 AI 开发**:本仓库的全部代码均由 AI 编码代理生成。
 
@@ -75,4 +77,4 @@ pnpm test           # Vitest,全仓 src/**/*.test.ts
 
 ## License
 
-MIT
+本仓库整体以 [MIT](./LICENSE) 许可;个别包目录内另有 `LICENSE` 的(如源自 Apache-2.0 上游的 `@zhidal/dsh-kanban`),以该包内许可为准。

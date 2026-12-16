@@ -2,7 +2,9 @@
 
 English | [简体中文](./README.md)
 
-A plugin repository for [dsh](https://www.npmjs.com/package/@deepseek-ai/dsh) (DeepSeek Harness) — a TypeScript + cordis plugin monorepo. It currently hosts four packages: [@zhidal/dsh-llm-fallback](./plugins/dsh-llm-fallback/README.md) and [@zhidal/dsh-patent](./plugins/dsh-patent/README.md) (published on npm), [@zhidal/dsh-victauri](./plugins/dsh-victauri/README.md) (build-based distribution, first release), and the internal private package [@zhidal/dsh-anytype](./plugins/dsh-anytype/README.md) (private, unpublished). The three public packages are build-based distributions whose entry is the esbuild-bundled dist.
+A plugin repository for [dsh](https://www.npmjs.com/package/@deepseek-ai/dsh) (DeepSeek Harness) — a TypeScript + cordis plugin monorepo. It currently hosts 11 packages: 6 public packages [@zhidal/dsh-llm-fallback](./plugins/dsh-llm-fallback/README.md) and [@zhidal/dsh-patent](./plugins/dsh-patent/README.md) (published on npm), [@zhidal/dsh-victauri](./plugins/dsh-victauri/README.md) (build-based distribution, first release), and the kanban trio [@zhidal/dsh-kanban](./plugins/dsh-kanban/README.md) / [@zhidal/dsh-kanban-mode](./plugins/dsh-kanban-mode/README.md) / [@zhidal/dsh-kanban-bundle](./plugins/dsh-kanban-bundle/README.md) (first release), plus 5 internal private packages [@zhidal/dsh-anytype](./plugins/dsh-anytype/README.md) / [@zhidal/dsh-decision](./plugins/dsh-decision/README.md) / [@zhidal/dsh-guided-goal](./plugins/dsh-guided-goal/README.md) / [@zhidal/dsh-open-design](./plugins/dsh-open-design/README.md) / [@zhidal/dsh-vitepress](./plugins/dsh-vitepress/README.md) (private, unpublished). All public packages are build-based distributions whose entry is the esbuild-bundled dist.
+
+> **Project status**: this repository is a personal development/experimentation project, open-sourced for sharing. It is **not guaranteed to be maintained** — issues and PRs may go unanswered — and package APIs or plugin behavior **may change in breaking ways at any time** (including in patch/minor releases), with no backward-compatibility guarantee. Evaluate the risk and pin dependency versions before using in production.
 
 > **Pure AI development**: all code in this repository is written entirely by AI coding agents.
 
@@ -20,6 +22,18 @@ The "patent disclosure" preset bundle for dsh: an inventor-mode tool row for dra
 
 The Tauri development-and-testing environment plugin for dsh: it bridges all **35 debugging/testing tools** exposed by [Victauri](https://github.com/4da-systems/Victauri) (the MCP server embedded in Tauri apps) into native dsh tools, and bridges the `victauri` CLI capabilities (check / test / doctor / coverage, etc.) — **39 dsh tools** in total (including the CLI bridge, CLI probe, tool discovery, and the `victauri_doctor` bridge health check). The primary channel talks REST directly to the Victauri discovery endpoint, the secondary channel spawns the CLI, and connections are established lazily. See [plugins/dsh-victauri/README.md](./plugins/dsh-victauri/README.md) (Chinese) for the tool catalog, configuration, and troubleshooting.
 
+### @zhidal/dsh-kanban
+
+The task-board service for dsh (vendored from upstream cloader/dsh-taskboard v0.10.0): multi-project task cards, claiming/gating (`blockedBy` dependencies), comments, execution reports, and scheduled runs (scheduler ticks every minute), with a built-in kanban web panel (`/dsh-kanban`). It is a build-based distribution with a JS entry and supports entity installs. Known limitations: upstream tests are not shipped with the package, and `engines.dsh >= 0.2.2-rc.3` (following the upstream README recommendation; installing on host 0.2.1-rc.2 is rejected by the compatibility guard). See [plugins/dsh-kanban/README.md](./plugins/dsh-kanban/README.md) (Chinese).
+
+### @zhidal/dsh-kanban-mode
+
+The "kanban mode" agent preset bundle for dsh: registers the `kanban-mode` preset, the `kanban-task-create` skill, and three kanban tools (`kanban_ready_cards` / `kanban_plan_check` / `kanban_schedule_run`), so agent sessions work under kanban discipline. Zero `@deepseek-ai/*` runtime dependencies; programmatic preset registration (mutually exclusive with declarative presets); must be installed alongside dsh-kanban (degrades when the service is missing). See [plugins/dsh-kanban-mode/README.md](./plugins/dsh-kanban-mode/README.md) (Chinese).
+
+### @zhidal/dsh-kanban-bundle
+
+The one-click bundle for the kanban trio (pure manifest, no code): one `plugin add` installs both the dsh-kanban and dsh-kanban-mode plugin rows, each guarded with `!!js` against duplicate same-package-different-id dual-instance double schedulers. Note: row ids must match the component packages (the loader dedupes by id); do not copy insert rows into the profile patch; when the component packages and the bundle are installed together the panel toggle stops working. All three new packages are 0.1.0 first releases, exempt from changesets per the repo's "first-release exception". See [plugins/dsh-kanban-bundle/README.md](./plugins/dsh-kanban-bundle/README.md) (Chinese).
+
 ## Installation
 
 Prerequisites: Node ≥ 22, pnpm 11, dsh installed.
@@ -33,6 +47,11 @@ dsh plugin add link:<absolute repo path>/plugins/dsh-victauri      # in-repo dev
 
 dsh plugin add @zhidal/dsh-patent                             # npm install (recommended)
 dsh plugin add link:<absolute repo path>/plugins/dsh-patent        # in-repo development (link: must be absolute)
+
+dsh plugin add link:<absolute repo path>/plugins/dsh-kanban-bundle # kanban trio one-click install (bundle, dev-time link:)
+# install the component packages individually:
+dsh plugin add link:<absolute repo path>/plugins/dsh-kanban
+dsh plugin add link:<absolute repo path>/plugins/dsh-kanban-mode
 ```
 
 For the full install options (npm / link / git / tarball), `allowBuilds` approval, and install verification, see each package README ([dsh-llm-fallback](./plugins/dsh-llm-fallback/README.md) / [dsh-victauri](./plugins/dsh-victauri/README.md) / [dsh-patent](./plugins/dsh-patent/README.md)).
@@ -58,4 +77,4 @@ pnpm test           # Vitest across all src/**/*.test.ts
 
 ## License
 
-MIT
+The repository as a whole is licensed under [MIT](./LICENSE); where an individual package directory carries its own `LICENSE` (e.g. `@zhidal/dsh-kanban`, derived from Apache-2.0 upstream), that package's license governs.
