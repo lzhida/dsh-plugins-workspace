@@ -1,0 +1,13 @@
+# @zhidal/dsh-guided-goal 插件行：单 insert patch（形态对齐 plugins/dsh-vitepress）。
+#
+# 行 id 必须与入口导出的 name 一致（dsh-guided-goal）。用相对路径
+# './src/index.ts'：本包是 TS 源码入口，只支持 link: 安装（Node 原生
+# type-stripping 只在 link: 下可用）。
+#
+# inject 声明在 src/index.ts 的顶层导出（['commands']），不在行级重复声明：
+# 命令是插件本体，commands 服务恒被 dsh-base 挂载；goals / userQuestions 是
+# 软依赖，在 handler 内按需取用，缺失时返回明确错误而不是让 fiber 停在
+# INACTIVE。
+- insert:
+    - id: dsh-guided-goal
+      name: './src/index.ts'
