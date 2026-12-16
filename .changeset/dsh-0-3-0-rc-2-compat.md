@@ -8,7 +8,6 @@
 '@zhidal/dsh-open-design': minor
 '@zhidal/dsh-patent': minor
 '@zhidal/dsh-victauri': minor
-'@zhidal/dsh-vitepress': minor
 ---
 
 宿主兼容下限抬到 DSH 0.3.0-rc.2（`engines.dsh` 由 `>=0.2.x` 改为 `>=0.3.0-rc.2 <0.4.0-0`）
@@ -30,8 +29,7 @@
   （`@deepseek-ai/dsh-tool-office` 改名 `@deepseek-ai/dsh-tool-document`）、新增 **`tool-cordis`** 行、
   `tool-fs` 行不再带 `config.applyPatch: false`（上游已删该 config）。顶层 24 行 + 看板上下文 1 行 = 25 行。
 - 跨平台读取修正（随 0.3.0-rc.2 宿主上的 Linux 实测暴露）：
-  `dsh-vitepress` 知识库路径解析不再把 `/` 硬换成 `\`（POSIX 下 `guide/index.md`
-  会被当成单个文件名，读取必然 ENOENT）；`dsh-open-design` 契约测试的
+  `dsh-open-design` 契约测试的
   配置目录改用系统临时目录（此前 Windows 风格字面路径会在 POSIX 上真的落一个
   同名字面目录，污染工作树）。
 

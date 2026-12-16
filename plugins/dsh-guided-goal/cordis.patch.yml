@@ -1,4 +1,4 @@
-# @zhidal/dsh-guided-goal 插件行：单 insert patch（形态对齐 plugins/dsh-vitepress）。
+# @zhidal/dsh-guided-goal 插件行：单 insert patch。
 #
 # 行 id 必须与入口导出的 name 一致（dsh-guided-goal）。用相对路径
 # './src/index.ts'：本包是 TS 源码入口，只支持 link: 安装（Node 原生
