@@ -48,6 +48,39 @@ export interface TimeWindowRuleInput {
   windows: TimeWindowInput[];
 }
 
+// ── 模型路由组（groups，0.9.0）────────────────────────────────────────
+
+/** 路由组成员：按序尝试的 provider/model + 可选推理力度覆盖。 */
+export interface GroupMemberInput {
+  provider: string;
+  model: string;
+  reasoningEffort?: string;
+}
+
+/** 路由组：以独立 provider（provider id / 模型 id 均为组名）暴露，成员有序。 */
+export interface GroupInput {
+  name: string;
+  displayName: string;
+  description: string;
+  members: GroupMemberInput[];
+}
+
+/** 组名最大长度（宿主 schema 同一规则）。 */
+const GROUP_NAME_MAX_LENGTH = 64;
+
+/**
+ * 组名合法性（宿主 isValidGroupName 同一规则）：非空、≤64 字符、无首尾
+ * 空白、不含 `/` 与控制字符。组名同时作为 provider id 与模型 id。
+ */
+function isValidGroupName(name: string): boolean {
+  if (name.length === 0 || name.length > GROUP_NAME_MAX_LENGTH) return false;
+  if (name.trim() !== name) return false;
+  if (name.includes('/')) return false;
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(name)) return false;
+  return true;
+}
+
 /**
  * 官方错峰预置模板（与宿主 src/schedule.ts 的 DEFAULT_TIME_WINDOW_RULES
  * 镜像；client 打包不引入宿主侧源码，此处为有意的受控复制，两端都有
@@ -85,6 +118,7 @@ export interface SavedSettings {
   cooldownStabilizationMs: number;
   timeWindowEnabled: boolean;
   timeWindowRules: TimeWindowRuleInput[];
+  groups: GroupInput[];
   revision: number;
 }
 
@@ -107,6 +141,7 @@ export interface DraftState {
   cooldownStabilizationMs: number;
   timeWindowEnabled: boolean;
   timeWindowRules: TimeWindowRuleInput[];
+  groups: GroupInput[];
   /** 进入草稿时的快照 revision（保存闸：与当前 revision 不一致 = 冲突）。 */
   revision: number;
 }
@@ -147,6 +182,74 @@ export function cloneRules(
     action: rule.action,
     windows: rule.windows.map((w) => ({ start: w.start, end: w.end })),
   }));
+}
+
+/** 深拷贝路由组（草稿克隆用，切断引用共享）。 */
+export function cloneGroups(groups: ReadonlyArray<GroupInput>): GroupInput[] {
+  return groups.map((group) => ({
+    name: group.name,
+    displayName: group.displayName,
+    description: group.description,
+    members: group.members.map((member) => ({ ...member })),
+  }));
+}
+
+/**
+ * 路由组宽容归一：快照里可能存有旧版/手写形态，展示层尽力归一并把
+ * 合法性判定交给 groupsValid（保存闸用它阻止无效载荷写出）。
+ */
+function normalizeGroups(input: unknown): GroupInput[] {
+  if (!Array.isArray(input)) return [];
+  const groups: GroupInput[] = [];
+  for (const raw of input as Array<Record<string, unknown>>) {
+    if (typeof raw !== 'object' || raw === null) continue;
+    const membersRaw = Array.isArray(raw.members) ? raw.members : [];
+    const members: GroupMemberInput[] = [];
+    for (const m of membersRaw as Array<Record<string, unknown>>) {
+      if (typeof m !== 'object' || m === null) continue;
+      members.push({
+        provider: String(m.provider ?? ''),
+        model: String(m.model ?? ''),
+        ...(typeof m.reasoningEffort === 'string' &&
+        m.reasoningEffort.length > 0
+          ? { reasoningEffort: m.reasoningEffort }
+          : {}),
+      });
+    }
+    groups.push({
+      name: String(raw.name ?? ''),
+      displayName: typeof raw.displayName === 'string' ? raw.displayName : '',
+      description: typeof raw.description === 'string' ? raw.description : '',
+      members,
+    });
+  }
+  return groups;
+}
+
+/**
+ * 保存闸：路由组是否可写出。
+ *
+ * 约束与宿主 resolveConfig 对齐：组名通过 isValidGroupName 且组内唯一；
+ * 成员非空；成员 provider/model 非空；禁止自嵌套（provider 不能是任何
+ * 已配置组的组名）。
+ */
+export function groupsValid(groups: ReadonlyArray<GroupInput>): boolean {
+  const names = new Set<string>();
+  for (const group of groups) {
+    if (!isValidGroupName(group.name) || names.has(group.name)) {
+      return false;
+    }
+    names.add(group.name);
+  }
+  for (const group of groups) {
+    if (group.members.length === 0) return false;
+    for (const member of group.members) {
+      if (member.provider.trim().length === 0) return false;
+      if (member.model.trim().length === 0) return false;
+      if (names.has(member.provider)) return false;
+    }
+  }
+  return true;
 }
 
 /** 保存闸：规则是否可写出（match 非空 + 至少一个合法 HH:mm 窗口）。 */
@@ -223,6 +326,7 @@ export function readSavedSettings(
     cooldownStabilizationMs,
     timeWindowEnabled: v.timeWindowEnabled === true,
     timeWindowRules: normalizeRules(v.timeWindowRules),
+    groups: normalizeGroups(v.groups),
     revision,
   };
 }
@@ -241,15 +345,13 @@ export function beginDraft(saved: SavedSettings): DraftState {
     cooldownStabilizationMs: saved.cooldownStabilizationMs,
     timeWindowEnabled: saved.timeWindowEnabled,
     timeWindowRules: cloneRules(saved.timeWindowRules),
+    groups: cloneGroups(saved.groups),
     revision: saved.revision,
   };
 }
 
-/** 规则数组等价性（脏检查用；规则规模极小，JSON 序列化比较足够）。 */
-function sameRules(
-  a: ReadonlyArray<TimeWindowRuleInput>,
-  b: ReadonlyArray<TimeWindowRuleInput>,
-): boolean {
+/** 数组等价性（脏检查用；规则/路由组规模极小，JSON 序列化比较足够）。 */
+function sameRules(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
@@ -270,6 +372,7 @@ export function resolveView(
     cooldownStabilizationMs: draft.cooldownStabilizationMs,
     timeWindowEnabled: draft.timeWindowEnabled,
     timeWindowRules: draft.timeWindowRules,
+    groups: draft.groups,
     revision: draft.revision,
   };
 }
@@ -286,11 +389,12 @@ export function isDirty(view: SavedSettings, saved: SavedSettings): boolean {
     view.cooldownBreakerCapMs !== saved.cooldownBreakerCapMs ||
     view.cooldownStabilizationMs !== saved.cooldownStabilizationMs ||
     view.timeWindowEnabled !== saved.timeWindowEnabled ||
-    !sameRules(view.timeWindowRules, saved.timeWindowRules)
+    !sameRules(view.timeWindowRules, saved.timeWindowRules) ||
+    !sameRules(view.groups, saved.groups)
   );
 }
 
-/** 构造保存载荷：10 个 set op（含熔断三字段，与冷却区块同一载荷链路）。 */
+/** 构造保存载荷：11 个 set op（含熔断三字段与路由组，同一载荷链路）。 */
 export function buildMutations(view: SavedSettings): MutationOp[] {
   return [
     { op: 'set', path: ['enabled'], value: view.enabled },
@@ -331,6 +435,27 @@ export function buildMutations(view: SavedSettings): MutationOp[] {
       op: 'set',
       path: ['timeWindowRules'],
       value: cloneRules(view.timeWindowRules),
+    },
+    {
+      op: 'set',
+      path: ['groups'],
+      value: view.groups.map((group) => ({
+        name: group.name,
+        ...(group.displayName.trim().length > 0
+          ? { displayName: group.displayName.trim() }
+          : {}),
+        ...(group.description.trim().length > 0
+          ? { description: group.description.trim() }
+          : {}),
+        members: group.members.map((member) => ({
+          provider: member.provider,
+          model: member.model,
+          ...(member.reasoningEffort !== undefined &&
+          member.reasoningEffort.length > 0
+            ? { reasoningEffort: member.reasoningEffort }
+            : {}),
+        })),
+      })),
     },
   ];
 }

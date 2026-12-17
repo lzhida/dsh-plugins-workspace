@@ -61,6 +61,19 @@
  *   `default` 键被明确忽略(全局链恒为默认角色)。角色识别见 src/index.ts
  *   `roleOf`(origin='subagent' / delegationDepth>0 → 'subagent';顶层会话带
  *   agentPreset → 以 preset id 为角色名;header 缺失 → 'default')。
+ * - `groups`(0.9.0 起):模型路由组——`{ name, displayName?, description?,
+ *   members: [{provider, model, reasoningEffort?}] }` 数组。**每个组就是
+ *   一个独立 provider**,provider id 即组名 `name`,该 provider 下只暴露
+ *   一个同名模型 `name`(不再使用 `fallback` 虚拟提供商与 `group/<name>`
+ *   前缀)。会话里选中该组模型即走组适配器,按成员顺序在**单次请求内**
+ *   透明切换(首个内容块产出前遇白名单失败自动切下一成员,产出后不再
+ *   切换;全失败上抛最后的失败)。组内成员复用既有的冷却/熔断记录
+ *   (cooldowns/breakers 按 provider/model 键,与 legacy 链共享);成员
+ *   provider 禁止写任何已配置组的组名(禁自嵌套)。组名自定义:非空、
+ *   不超过 64 字符、无首尾空白、不含 `/` 与控制字符,组间唯一(同时作为
+ *   provider id 与模型 id,需与宿主已注册 provider 不冲突)。
+ *   legacy 链(fallbackChains/roleChains)语义完全不受影响:组是独立于
+ *   回退拦截器的另一条路径。
  *
  * 主模型语义(0.5.0 起):插件配置里没有"主模型"——dsh 会话页面指定的模型
  * 就是事实主模型。回退推进时自动跳过与会话模型相同的队列项(用户把会话模型
@@ -325,6 +338,139 @@ export interface ChainEntry {
 /** 角色级链映射的规整形态(0.8.0 起):key=角色 id,value=该角色专属链项列表。 */
 export type RoleChains = ReadonlyMap<string, ReadonlyArray<ChainEntry>>;
 
+/** 路由组成员的规整形态(0.9.0 起):组内按顺序尝试的最小模型描述。 */
+export interface GroupMember {
+  /** 成员 provider 路由键;禁止为任何已配置组的组名(禁自嵌套)。 */
+  provider: string;
+  /** 成员在 provider 内的模型 id。 */
+  model: string;
+  /**
+   * 成员级推理力度覆盖(adapter 自有力度 id):组适配器向该成员派发请求时
+   * 覆盖会话原力度;缺省 = 透传会话原值。成员不支持该 id 时该成员请求失败
+   * (UNSUPPORTED_REASONING_EFFORT),组适配器照常切下一成员。
+   */
+  reasoningEffort?: string;
+}
+
+/** 组名最大长度(同时作为 provider id 与模型 id)。 */
+export const GROUP_NAME_MAX_LENGTH = 64;
+
+/**
+ * 校验自定义组名:非空、≤64 字符、无首尾空白、不含 `/` 与控制字符。
+ * 组名同时作为宿主 provider id 与该 provider 下唯一模型 id。
+ */
+export function isValidGroupName(name: string): boolean {
+  if (name.length === 0 || name.length > GROUP_NAME_MAX_LENGTH) return false;
+  if (name.trim() !== name) return false;
+  if (name.includes('/')) return false;
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(name)) return false;
+  return true;
+}
+
+/**
+ * 单个路由组的规整形态(0.9.0 起):name 唯一、members 非空且有序。
+ * 该组以 provider id = name、模型 id = name 暴露。
+ */
+export interface ModelGroup {
+  /** 组 id(同时是 provider id 与模型 id);自定义名称且全组唯一。 */
+  name: string;
+  /** 展示名;缺省回填 name。 */
+  displayName: string;
+  /** 可选备注。 */
+  description: string;
+  /** 有序成员列表(非空);按顺序尝试。 */
+  members: ReadonlyArray<GroupMember>;
+}
+
+/**
+ * 校验并归一单个路由组:返回规整形态或 `{error}`(与 normalizeChainEntry
+ * 风格一致)。规则:
+ * - `name` 非空字符串且通过 isValidGroupName(错误信息带 groups[i] 定位);
+ * - `displayName` 缺省回填 name;`description` 缺省空串;
+ * - `members` 必须为非空数组;每项 provider/model 非空字符串;
+ *   reasoningEffort 可选非空字符串。
+ * - 成员 provider 不得等于任何组名(禁自嵌套)在 resolveConfig 收齐全部
+ *   组名后统一校验。
+ */
+export function normalizeGroup(
+  raw: unknown,
+  index: number,
+): ModelGroup | { error: string } {
+  const where = `groups[${index}]`;
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { error: `${where} must be an object` };
+  }
+  const obj = raw as {
+    name?: unknown;
+    displayName?: unknown;
+    description?: unknown;
+    members?: unknown;
+  };
+  if (typeof obj.name !== 'string' || obj.name.length === 0) {
+    return { error: `${where}.name must be a non-empty string` };
+  }
+  if (!isValidGroupName(obj.name)) {
+    return {
+      error: `${where}.name = ${JSON.stringify(obj.name)} must be a non-empty name of at most ${GROUP_NAME_MAX_LENGTH} chars without leading/trailing whitespace, "/" or control characters`,
+    };
+  }
+  const membersRaw = obj.members;
+  if (!Array.isArray(membersRaw) || membersRaw.length === 0) {
+    return {
+      error: `${where}.members must be a non-empty array of member objects`,
+    };
+  }
+  const members: GroupMember[] = [];
+  for (let j = 0; j < membersRaw.length; j++) {
+    const memberWhere = `${where}.members[${j}]`;
+    const memberRaw = membersRaw[j];
+    if (
+      memberRaw === null ||
+      typeof memberRaw !== 'object' ||
+      Array.isArray(memberRaw)
+    ) {
+      return { error: `${memberWhere} must be an object` };
+    }
+    const m = memberRaw as {
+      provider?: unknown;
+      model?: unknown;
+      reasoningEffort?: unknown;
+    };
+    const provider = typeof m.provider === 'string' ? m.provider : '';
+    const model = typeof m.model === 'string' ? m.model : '';
+    if (provider.length === 0 || model.length === 0) {
+      return {
+        error: `${memberWhere} must have non-empty "provider" and "model"`,
+      };
+    }
+    let reasoningEffort: string | undefined;
+    const effortRaw = m.reasoningEffort;
+    if (effortRaw !== undefined && effortRaw !== null && effortRaw !== '') {
+      if (typeof effortRaw !== 'string') {
+        return {
+          error: `${memberWhere}.reasoningEffort must be a non-empty string (adapter-owned effort id)`,
+        };
+      }
+      reasoningEffort = effortRaw;
+    }
+    members.push({
+      provider,
+      model,
+      ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
+    });
+  }
+  return {
+    name: obj.name,
+    displayName:
+      typeof obj.displayName === 'string' && obj.displayName.length > 0
+        ? obj.displayName
+        : obj.name,
+    description: typeof obj.description === 'string' ? obj.description : '',
+    members,
+  };
+}
+
 /** 归一角色名:非空字符串;空串/非法回落 `default`。 */
 export function normalizeRole(val: unknown, key: string): string {
   if (typeof val === 'string' && val.length > 0) return val;
@@ -466,6 +612,12 @@ export interface ResolvedConfig {
   entries: ReadonlyArray<ChainEntry>;
   /** 角色级链(0.8.0 起):key=角色 id(如 "subagent"),value=该角色专属链项;永不包含 `default` 角色。 */
   roleChains: RoleChains;
+  /**
+   * 模型路由组(0.9.0 起):每组以独立 provider(provider id = 组名,唯一
+   * 模型 id 也为组名)暴露,单次请求内按成员顺序透明切换。空数组 = 未
+   * 配置组,不注册 provider。
+   */
+  groups: ReadonlyArray<ModelGroup>;
   /** 单次请求最多切换候选次数;0 = 链长(默认行为) */
   maxRetries: number;
   baseDelayMs: number;
@@ -535,6 +687,7 @@ export function resolveConfig(input: unknown): ResolvedConfig {
     enabled?: unknown;
     fallbackChains?: unknown;
     roleChains?: unknown;
+    groups?: unknown;
     maxRetries?: unknown;
     baseDelayMs?: unknown;
     maxDelayMs?: unknown;
@@ -605,6 +758,37 @@ export function resolveConfig(input: unknown): ResolvedConfig {
   const chain: Array<{ provider: string; model: string }> = entries.map(
     (e) => ({ provider: e.provider, model: e.model }),
   );
+  // 路由组(0.9.0 起):逐组归一 + 组名唯一性校验(重复名会让两个组共用
+  // 同一 provider id / 模型 id,目录与路由都会歧义,故直接配置错误)。
+  const groupsRaw = Array.isArray(raw.groups) ? (raw.groups as unknown[]) : [];
+  const groups: ModelGroup[] = [];
+  const groupNames = new Set<string>();
+  for (let i = 0; i < groupsRaw.length; i++) {
+    const norm = normalizeGroup(groupsRaw[i], i);
+    if ('error' in norm) {
+      throw new Error(`Invalid dsh-llm-fallback config: ${norm.error}`);
+    }
+    if (groupNames.has(norm.name)) {
+      throw new Error(
+        `Invalid dsh-llm-fallback config: groups[${i}].name = ${JSON.stringify(norm.name)} is duplicated (group names must be unique)`,
+      );
+    }
+    groupNames.add(norm.name);
+    groups.push(norm);
+  }
+  // 禁自嵌套:成员 provider 不能是任何已配置组的组名(组适配器自身就是
+  // 这些 provider,嵌套会让组请求经本适配器无限递归)。
+  for (let i = 0; i < groups.length; i++) {
+    const group = groups[i] as ModelGroup;
+    for (let j = 0; j < group.members.length; j++) {
+      const member = group.members[j] as GroupMember;
+      if (groupNames.has(member.provider)) {
+        throw new Error(
+          `Invalid dsh-llm-fallback config: groups[${i}].members[${j}].provider = ${JSON.stringify(member.provider)} is a route group name (groups cannot nest themselves)`,
+        );
+      }
+    }
+  }
   const chainLen = chain.length;
   const maxRetriesRaw = Number(raw.maxRetries ?? 0);
   const maxRetries = maxRetriesRaw > 0 ? Math.floor(maxRetriesRaw) : chainLen;
@@ -686,6 +870,7 @@ export function resolveConfig(input: unknown): ResolvedConfig {
     chain,
     entries,
     roleChains,
+    groups,
     maxRetries: Math.max(maxRetries, 1), // 至少 1(否则什么都做不了)
     baseDelayMs,
     maxDelayMs,
@@ -792,6 +977,63 @@ const TimeWindowRuleSchema = Schema.object({
   ),
 });
 
+/** 组成员的 schemastery schema(0.9.0 起;由本插件 client 卡片的 GroupsSection 写入)。 */
+const GroupMemberSchema = Schema.object({
+  provider: setDescription(
+    Schema.string().required(),
+    desc(
+      'Member provider route key (any provider registered in dsh except route group names)',
+      '成员 provider 路由键(dsh 中已注册的任意 provider,禁止使用路由组名)',
+    ),
+  ),
+  model: setDescription(
+    Schema.string().required(),
+    desc(
+      'Member model id within the provider',
+      '成员在该 provider 内的模型 id',
+    ),
+  ),
+  reasoningEffort: setDescription(
+    Schema.string(),
+    desc(
+      'Optional member reasoning-effort override used when the group dispatches to this member; empty/omitted passes the session effort through. An unsupported id fails this member and the group moves on to the next one',
+      '可选的成员级推理力度覆盖:组向该成员派发请求时生效;缺省透传会话原力度。成员不支持该 id 时该成员请求失败,组照常切下一成员',
+    ),
+  ),
+});
+
+/** 单个路由组的 schemastery schema(0.9.0 起)。 */
+const GroupSchema = Schema.object({
+  name: setDescription(
+    Schema.string().required(),
+    desc(
+      'Group name — used as its own provider id and model id in the session model picker; custom text (e.g. Chinese), up to 64 chars, no leading/trailing whitespace, no "/" or control characters, unique across groups and not colliding with another registered provider',
+      '组名——同时作为该组的 provider id 与模型 id 出现在会话模型选择器;可自定义(支持中文等),最长 64 字符,无首尾空白、不含 "/" 与控制字符,组间唯一且不能与其它已注册 provider 同名',
+    ),
+  ),
+  displayName: setDescription(
+    Schema.string(),
+    desc(
+      'Display label shown in the session model picker; defaults to the group name',
+      '会话模型选择器里显示的名称;缺省回填组名',
+    ),
+  ),
+  description: setDescription(
+    Schema.string(),
+    desc(
+      'Optional note shown in the model picker',
+      '可选备注,模型选择器里展示',
+    ),
+  ),
+  members: setDescription(
+    Schema.array(GroupMemberSchema).default([]),
+    desc(
+      'Ordered members tried in sequence within one request; the first content output freezes the member (later failures surface to the session), and if every member fails the last failure is thrown',
+      '组内按顺序尝试的成员列表:首个内容块产出前失败自动切下一成员,产出后失败原样上抛;全部成员失败时抛出最后的失败',
+    ),
+  ),
+});
+
 /**
  * schemastery schema;导出名沿用 dsh 0.2.0 的 `Config` 契约(loader 把其投影为设置表单)。
  *
@@ -832,6 +1074,15 @@ export const Config = Schema.object({
       desc(
         'Role-scoped fallback chains (0.8.0): map role id (e.g. "subagent") to its own ordered candidate list. Requests from that role use its chain first; roles without a chain fall back to the global fallbackChains. A candidate may appear in several role chains — cooldown state is shared by provider/model regardless of role. The "default" key is ignored (the global chain is always the default role)',
         '角色级回退链(0.8.0):按角色 id(如 "subagent")映射到该角色专属的有序候选列表。该角色的请求优先使用其角色链;未配置的角色回落全局 fallbackChains。同一候选可出现在多个角色链——冷却状态按 provider/model 共享,与角色无关。"default" 键被忽略(全局链恒为默认角色)',
+      ),
+    ),
+  ),
+  groups: volatileField(
+    setDescription(
+      Schema.array(GroupSchema).default([]),
+      desc(
+        'Model route groups (0.9.0): each group is exposed as its own provider (provider id = group name) with a single model of the same name. Selecting it in a session dispatches through the group: members are tried in order within one request — before the first content chunk a retryable failure transparently switches to the next member (with cooldown skip/breaker shared with the legacy chains), after output begins failures surface unchanged, and when every member fails the last failure is thrown. Legacy fallbackChains/roleChains are untouched',
+        '模型路由组(0.9.0):每组以独立 provider 暴露(provider id = 组名),该 provider 下只有一个同名模型。会话选中后即经组派发:成员在单次请求内按顺序尝试——首个内容块产出前的白名单失败自动透明切到下一成员(与 legacy 链共享冷却/熔断记录),产出内容后的失败原样上抛,全部成员失败时抛最后的失败。legacy fallbackChains/roleChains 完全不受影响',
       ),
     ),
   ),

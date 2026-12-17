@@ -111,6 +111,7 @@ import {
   type ResolvedConfig,
   resolveConfig,
 } from './config.ts';
+import { type GroupRouteUsage, createGroupAdapter } from './groups.ts';
 import {
   type SwitchEvent,
   type UsageStats,
@@ -173,11 +174,11 @@ type WebServerLike = {
 /** 依赖注入:
  * - `systemPrompt`:注册协议 section 需要等待 ctx.systemPrompt 就绪,否则
  *   cordis proxy 抛 "cannot get property systemPrompt without inject"。
- * `agent/request` 与 `agent/request-error` 走全局 waterfall,无需注入。
- * (设置面板的模型目录由自带 client 获取:宿主 0.3.0-rc.2 走
- * `remote.models.catalog()`,0.2.x 回退 `remote.session.modelCatalog()`,
- * 不经过宿主侧本插件,故无需注入 `llm`。) */
-export const inject: string[] = ['systemPrompt'];
+ * - `llm`:0.9.0 路由组适配器经 `ctx.llm.registerAdapter` 为每个组注册独立提供商
+ *   (provider id 与模型 id 均为自定义组名),并嵌套调用成员模型(`ctx.llm.stream`)与解析
+ *   成员元数据(`ctx.llm.resolveModelInfo`),故必须注入 `llm`。
+ * `agent/request` 与 `agent/request-error` 走全局 waterfall,无需注入。 */
+export const inject: string[] = ['systemPrompt', 'llm'];
 
 /** 插件配置(原样入参;loader 投影成 GUI)。 */
 export type FallbackConfigInput = unknown;
@@ -306,6 +307,11 @@ function persistModelSwitch(
  * @param ctx - cordis 上下文
  * @param configInput - loader 投影后的用户配置;未配置时为 undefined → 全 default。
  */
+/** 当前配置下 provider 是否为某个路由组的组名(启用时才注册组 provider)。 */
+function isGroupProvider(cfg: ResolvedConfig, provider: string): boolean {
+  return cfg.enabled && cfg.groups.some((group) => group.name === provider);
+}
+
 export function apply(ctx: Context, configInput?: FallbackConfigInput): void {
   // e2e 契约:装载日志 `[name] ` 前缀格式,e2e 运行器按此结构化匹配。
   console.log(`[${name}] plugin loaded`);
@@ -337,16 +343,6 @@ export function apply(ctx: Context, configInput?: FallbackConfigInput): void {
     const disposeSection = ctx.systemPrompt.section(modelFallbackSection());
     return () => disposeSection();
   }, 'dsh-llm-fallback: protocol section');
-
-  // 3. disabled 或「全局链与角色链全空」→ 不挂监听器(只装 section)。
-  //    只配 roleChains(全局链留空)同样激活:未配置角色的请求链为空,
-  //    失败推进立即耗尽透传,不会误切(0.8.0 起)。
-  if (
-    !resolved.enabled ||
-    (resolved.chain.length === 0 && resolved.roleChains.size === 0)
-  ) {
-    return;
-  }
 
   // 4. per-step 回退状态:`<会话id>:<turn>:<step>` 当 key(会话隔离;
   //    payload 缺 agent/session.id 时降级为无会话段的 `turn:step`)
@@ -407,8 +403,81 @@ export function apply(ctx: Context, configInput?: FallbackConfigInput): void {
       // 插件卸载:把内存里没落盘的计数冲掉(同步),并注销状态路由。
       flushUsage();
       disposeStatusRoute?.();
+      groupRegistration?.handle();
     };
   }, 'dsh-llm-fallback: usage flush + status route');
+  // 5. 路由组(0.9.0):每个组以独立 provider 暴露(provider id = 组名,
+  //    唯一模型 id 也为组名),组内按配置顺序切换成员。与旧回退链共用
+  //    cooldowns/breakers/usage 表与落盘调度;组自身无独立调度循环,全部
+  //    动作在流式请求内完成。
+  const groupRoutes = new Map<string, GroupRouteUsage>();
+  let groupRegistration:
+    | {
+        handle: ReturnType<typeof ctx.llm.registerAdapter>;
+        providers: string[];
+      }
+    | undefined;
+  const syncGroupAdapter = (): void => {
+    const cfg = current();
+    const nextProviders = cfg.enabled
+      ? cfg.groups.map((group) => group.name)
+      : [];
+    const previousProviders = groupRegistration?.providers ?? [];
+    const affected = new Set([...previousProviders, ...nextProviders]);
+    try {
+      if (nextProviders.length === 0) {
+        if (groupRegistration !== undefined) {
+          groupRegistration.handle();
+          groupRegistration = undefined;
+        }
+      } else if (groupRegistration === undefined) {
+        const adapter = createGroupAdapter({
+          getConfig: current,
+          llm: {
+            stream: (options) => ctx.llm.stream(options),
+            resolveModelInfo: (provider, model, signal) =>
+              ctx.llm.resolveModelInfo(provider, model, signal),
+          },
+          cooldowns,
+          breakers,
+          usage,
+          scheduleFlush,
+          routes: groupRoutes,
+        });
+        groupRegistration = {
+          handle: ctx.llm.registerAdapter(nextProviders, adapter),
+          providers: nextProviders,
+        };
+      } else if (
+        groupRegistration.providers.length !== nextProviders.length ||
+        groupRegistration.providers.some(
+          (provider, index) => provider !== nextProviders[index],
+        )
+      ) {
+        groupRegistration.handle.replace(nextProviders);
+        groupRegistration.providers = nextProviders;
+      }
+    } catch (err) {
+      console.error(`[${name}] route group adapter registration failed:`, err);
+    }
+    // 旧组提供商与新组提供商都通知刷新:移除的 provider 需要从目录消失,
+    // 新增/展示元数据变化的 provider 需要重新拉取模型目录。
+    for (const provider of affected) {
+      ctx.emit('llm/models-updated', provider);
+    }
+  };
+  syncGroupAdapter();
+  ctx.effect(() => {
+    // 本插件 devDependencies 不含 @deepseek-ai/cordis-plugin-loader(该事件
+    // 声明在其 Events 合并里),这里用局部类型断言接入;事件仅派发给本插件
+    // 自己的 fiber,配置保存后触发 → 按新配置注册/释放组适配器。
+    const dispose = (
+      ctx.on as unknown as (event: string, listener: () => void) => () => void
+    )('loader/volatile-update', () => {
+      syncGroupAdapter();
+    });
+    return () => dispose();
+  }, 'dsh-llm-fallback: route group adapter');
   // 状态路由(可选能力):webServer 缺失时子 fiber PENDING、静默无路由,
   // 主插件与回退本体不受影响。
   let disposeStatusRoute: (() => void) | undefined;
@@ -469,12 +538,38 @@ export function apply(ctx: Context, configInput?: FallbackConfigInput): void {
               cooldowns: cooldownView,
               sessions: [...sessionView.values()],
               guardExpectedCount: guardExpected.size,
+              groups: current().groups.map((group) => ({
+                name: group.name,
+                provider: group.name,
+                model: group.name,
+                displayName: group.displayName ?? group.name,
+                description: group.description,
+                members: group.members.map((member) => ({
+                  provider: member.provider,
+                  model: member.model,
+                  reasoningEffort: member.reasoningEffort,
+                  cooling: (cooldowns.get(cooldownKey(member)) ?? 0) > nowMs,
+                })),
+              })),
+              groupRoutes: [...groupRoutes.entries()].map(
+                ([sessionId, route]) => ({ sessionId, ...route }),
+              ),
             },
           }),
         );
       },
     });
   });
+
+  // 6. disabled 或「全局链与角色链全空」→ 不挂旧回退链监听器(只装 section
+  //    与路由组能力)。只配 roleChains(全局链留空)同样激活:未配置角色的
+  //    请求链为空,失败推进立即耗尽透传,不会误切(0.8.0 起)。
+  if (
+    !resolved.enabled ||
+    (resolved.chain.length === 0 && resolved.roleChains.size === 0)
+  ) {
+    return;
+  }
 
   /** 取出或惰性初始化该 step 的回退状态(从当前角色链开始,0.8.0 起)。 */
   const getState = (
@@ -497,6 +592,9 @@ export function apply(ctx: Context, configInput?: FallbackConfigInput): void {
   ctx.effect(() => {
     const dispose = ctx.on('agent/request', async (payload, next) => {
       const seed = await next();
+      // 路由组请求(provider 为任一已配置组名):模型解析与成员切换由组
+      // 适配器自行处理,旧回退链不介入,避免对其做 model.select / 状态预填。
+      if (isGroupProvider(current(), seed.provider)) return seed;
       // 键位含会话标识:多会话并发时同号 turn 的状态互不串扰(会话隔离,
       // 见 state.ts stepStateKey;缺失时降级 `turn:step` 共享键位)
       const key: StepKey = stepStateKey(
@@ -631,6 +729,9 @@ export function apply(ctx: Context, configInput?: FallbackConfigInput): void {
   //    重建,失败半截落在 assistant/attempt 轨迹事件里,不进模型上下文。
   ctx.effect(() => {
     const dispose = ctx.on('agent/request-error', async (payload, next) => {
+      // 路由组请求的失败由组适配器在流内处理(已切换成员或全部耗尽),
+      // 旧回退链不介入,避免对组路由做 model.select。
+      if (isGroupProvider(current(), payload.provider)) return next();
       const { turn, step, failure, signal } = payload;
       // 键位与 agent/request 监听器同一构造(stepStateKey),会话段缺失
       // 时同样降级——两侧构造一致是状态能对上的前提

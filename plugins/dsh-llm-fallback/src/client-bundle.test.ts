@@ -320,7 +320,8 @@ describe('配置卡设置镜像（熔断三字段）', () => {
     expect(paths).toContain('cooldownBreakerEnabled');
     expect(paths).toContain('cooldownBreakerCapMs');
     expect(paths).toContain('cooldownStabilizationMs');
-    expect(ops.length).toBe(10); // 0.6.0:retriesBeforeSwitch op 已随字段移除
+    expect(paths).toContain('groups');
+    expect(ops.length).toBe(11); // 0.6.0:retriesBeforeSwitch op 已随字段移除;0.9.0 增 groups
     const changed = readSavedSettings(
       { ...saved, cooldownStabilizationMs: 0 },
       1,

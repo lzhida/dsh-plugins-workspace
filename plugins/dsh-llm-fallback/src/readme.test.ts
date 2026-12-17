@@ -22,6 +22,13 @@ describe('dsh-llm-fallback README', () => {
     expect(readme.includes('@lzhida/dsh-llm-fallback')).toBe(false);
   });
 
+  it('包含模型路由组章节与独立提供商说明(0.9.0)', () => {
+    expect(readme).toContain('## 模型路由组（会话选定 + 请求内透明切换）');
+    expect(readme).toContain('每个组暴露为一个独立提供商');
+    expect(readme).toContain('提供商 id 与它唯一暴露的模型 id 都是自定义组名');
+    expect(readme).toContain('groups:');
+  });
+
   it('保留开源 README 必备章节(特性 / 安装 / 配置 / 许可证)', () => {
     for (const section of ['## 特性', '## 安装', '## 配置', '## 许可证']) {
       expect(readme).toContain(section);

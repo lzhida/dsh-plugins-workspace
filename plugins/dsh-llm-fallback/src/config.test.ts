@@ -36,6 +36,9 @@ import {
   resolveConfig,
   normalizeChainEntry,
   normalizeRole,
+  normalizeGroup,
+  isValidGroupName,
+  GROUP_NAME_MAX_LENGTH,
   isVolatileLike,
   unwrapVolatile,
   volatileField,
@@ -99,6 +102,7 @@ function stubCtx(): {
     inject(): void {
       // 依赖服务(webServer 等)缺失语义:回调不执行(子 fiber PENDING)。
     },
+    emit(): void {},
   } as unknown as Context;
   return { ctx, sections, listeners, cleanups };
 }
@@ -138,14 +142,13 @@ describe('dsh-llm-fallback plugin contract', () => {
     expect(name).toBe('dsh-llm-fallback');
   });
 
-  it('inject 声明 systemPrompt 依赖(register section 需 ctx.systemPrompt 就绪)', () => {
+  it('inject 声明 systemPrompt 与 llm 依赖(section 需 systemPrompt 就绪,路由组需 llm)', () => {
     // agent/request 与 agent/request-error 走全局 waterfall,无需注入;
     // 但 apply() 内调用 ctx.systemPrompt.section(...) 注册协议,需要让
     // cordis 等到 systemPrompt service 就绪后再调 apply,否则触发
-    // "cannot get property \"systemPrompt\" without inject"。
-    // (设置面板的模型目录由自带 client 经 remote.session.modelCatalog 获取,
-    //  不经过宿主侧本插件,故无需注入 llm。)
-    expect(inject).toEqual(['systemPrompt']);
+    // "cannot get property \"systemPrompt\" without inject";0.7.0 路由组经
+    // ctx.llm.registerAdapter 注册提供商并嵌套调用 ctx.llm.stream / resolveModelInfo。
+    expect(inject).toEqual(['systemPrompt', 'llm']);
   });
 
   it('apply 打印 `[dsh-llm-fallback] plugin loaded` 装载日志(e2e 契约)', () => {
@@ -175,20 +178,26 @@ describe('dsh-llm-fallback plugin contract', () => {
     expect(events).toContain('agent/request-error');
   });
 
-  it('apply 在 disabled 或空链时不挂监听器(但仍注册 section)', () => {
+  it('apply 在 disabled 或空链时不挂请求监听器(仅保留配置同步与 section)', () => {
     {
       const { ctx, listeners, sections } = stubCtx();
       apply(ctx, {
         enabled: false,
         fallbackChains: ['deepseek/deepseek-chat'],
       });
-      expect(listeners).toHaveLength(0);
+      expect(
+        listeners.filter((l) => l.event.startsWith('agent/')),
+      ).toHaveLength(0);
+      // 路由组经 loader/volatile-update 热更新(设置面板保存即生效)
+      expect(listeners.map((l) => l.event)).toEqual(['loader/volatile-update']);
       expect(sections.length).toBeGreaterThan(0); // section 仍注册
     }
     {
       const { ctx, listeners } = stubCtx();
       apply(ctx, { fallbackChains: [] });
-      expect(listeners).toHaveLength(0);
+      expect(
+        listeners.filter((l) => l.event.startsWith('agent/')),
+      ).toHaveLength(0);
     }
   });
 
@@ -196,7 +205,9 @@ describe('dsh-llm-fallback plugin contract', () => {
     const { ctx, listeners } = stubCtx();
     apply(ctx, { fallbackChains: ['bogus-no-slash'] });
     expect(console.error).toHaveBeenCalled();
-    expect(listeners).toHaveLength(0);
+    expect(listeners.filter((l) => l.event.startsWith('agent/'))).toHaveLength(
+      0,
+    );
   });
 
   it('apply 无第二参数(undefined 配置)不抛,仍注册 section,不挂 listener', () => {
@@ -207,8 +218,10 @@ describe('dsh-llm-fallback plugin contract', () => {
     // section 仍注册(协议说明)
     expect(sections.length).toBeGreaterThan(0);
     expect(sections[0]?.name).toBe(PROTOCOL_SECTION_NAME);
-    // 空 chain → 短路,不挂监听器
-    expect(listeners).toHaveLength(0);
+    // 空 chain → 短路,不挂请求监听器
+    expect(listeners.filter((l) => l.event.startsWith('agent/'))).toHaveLength(
+      0,
+    );
   });
 
   it('effect 卸载时 dispose 被收集', () => {
@@ -711,6 +724,172 @@ describe('resolveConfig', () => {
       retryableCodes: ['TRANSPORT', 'SERVER'],
     });
     expect(c.retryableCodes).toEqual(new Set(['TRANSPORT', 'SERVER']));
+  });
+});
+
+// ── 2a-2. 路由组配置(0.9.0)────────────────────────────────────────
+
+describe('路由组配置(normalizeGroup / resolveConfig groups)', () => {
+  const VALID_GROUP = {
+    name: 'general',
+    displayName: '通用组',
+    description: '测试组',
+    members: [
+      { provider: 'deepseek', model: 'deepseek-chat' },
+      { provider: 'glm', model: 'glm-4.6', reasoningEffort: 'high' },
+    ],
+  };
+
+  it('组名校验 isValidGroupName:自定义名称可用,限制空/超长/首尾空白/斜杠/控制字符', () => {
+    expect(GROUP_NAME_MAX_LENGTH).toBe(64);
+    expect(isValidGroupName('general')).toBe(true);
+    expect(isValidGroupName('General')).toBe(true);
+    expect(isValidGroupName('主力 route 1')).toBe(true);
+    expect(isValidGroupName('roup')).toBe(true);
+    expect(isValidGroupName('')).toBe(false);
+    expect(isValidGroupName(' lead')).toBe(false);
+    expect(isValidGroupName('lead ')).toBe(false);
+    expect(isValidGroupName('a/b')).toBe(false);
+    expect(isValidGroupName('a\nb')).toBe(false);
+    expect(isValidGroupName('a'.repeat(64))).toBe(true);
+    expect(isValidGroupName('a'.repeat(65))).toBe(false);
+  });
+
+  it('resolveConfig 默认 groups=[](旧配置零迁移)', () => {
+    expect(resolveConfig({}).groups).toEqual([]);
+  });
+
+  it('组归一:name/displayName 缺省回填/description 缺省空串/members 保序', () => {
+    const c = resolveConfig({ groups: [VALID_GROUP] });
+    expect(c.groups).toHaveLength(1);
+    const g = c.groups[0]!;
+    expect(g.name).toBe('general');
+    expect(g.displayName).toBe('通用组');
+    expect(g.description).toBe('测试组');
+    expect(g.members).toEqual([
+      { provider: 'deepseek', model: 'deepseek-chat' },
+      { provider: 'glm', model: 'glm-4.6', reasoningEffort: 'high' },
+    ]);
+  });
+
+  it('displayName 缺省回填 name;description 缺省空串;reasoningEffort 空串视为未配置', () => {
+    const norm = normalizeGroup(
+      {
+        name: 'g1',
+        members: [{ provider: 'a', model: 'x', reasoningEffort: '' }],
+      },
+      0,
+    );
+    if ('error' in norm) throw norm.error;
+    expect(norm.displayName).toBe('g1');
+    expect(norm.description).toBe('');
+    expect(norm.members[0]).toEqual({ provider: 'a', model: 'x' });
+  });
+
+  it('非法组名:首尾空白/含斜杠/控制字符/超长/空串;合法边界:大小写/中文/空格/64 字符', () => {
+    expect(() =>
+      resolveConfig({
+        groups: [{ name: ' lead', members: [{ provider: 'a', model: 'x' }] }],
+      }),
+    ).toThrow(/must be a non-empty name/);
+    expect(() =>
+      resolveConfig({
+        groups: [{ name: 'a/b', members: [{ provider: 'a', model: 'x' }] }],
+      }),
+    ).toThrow(/must be a non-empty name/);
+    expect(() =>
+      resolveConfig({
+        groups: [{ name: 'a\nb', members: [{ provider: 'a', model: 'x' }] }],
+      }),
+    ).toThrow(/must be a non-empty name/);
+    expect(() =>
+      resolveConfig({
+        groups: [
+          {
+            name: 'a'.repeat(65),
+            members: [{ provider: 'a', model: 'x' }],
+          },
+        ],
+      }),
+    ).toThrow(/must be a non-empty name/);
+    expect(() =>
+      resolveConfig({
+        groups: [{ name: '', members: [{ provider: 'a', model: 'x' }] }],
+      }),
+    ).toThrow(/must be a non-empty string/);
+    for (const name of [
+      'General',
+      '主力 route 1',
+      '0g',
+      'a-b_c',
+      'a'.repeat(64),
+    ]) {
+      expect(
+        resolveConfig({
+          groups: [{ name, members: [{ provider: 'a', model: 'x' }] }],
+        }).groups,
+      ).toHaveLength(1);
+    }
+  });
+
+  it('成员校验:members 非空 / provider-model 非空 / 禁自嵌套(成员 provider 不得为组名)/ reasoningEffort 类型', () => {
+    const err = (input: unknown) =>
+      expect(() => resolveConfig({ groups: [input] }));
+    err({ name: 'g', members: [] }).toThrow(
+      /members must be a non-empty array/,
+    );
+    err({ name: 'g' }).toThrow(/members must be a non-empty array/);
+    err({ name: 'g', members: [{ provider: '', model: 'x' }] }).toThrow(
+      /must have non-empty "provider" and "model"/,
+    );
+    err({ name: 'g', members: [{ provider: 'g', model: 'x' }] }).toThrow(
+      /is a route group name/,
+    );
+    err({
+      name: 'g',
+      members: [{ provider: 'a', model: 'x', reasoningEffort: 3 }],
+    }).toThrow(/reasoningEffort must be a non-empty string/);
+    // 非对象组 / 非对象成员
+    err('bogus').toThrow(/must be an object/);
+    err({ name: 'g', members: ['a/x'] }).toThrow(/must be an object/);
+  });
+
+  it('错误文案带 groups[i] / groups[i].members[j] 定位(含跨组自嵌套)', () => {
+    expect(() =>
+      resolveConfig({
+        groups: [
+          { name: 'g2', members: [{ provider: 'deepseek', model: 'x' }] },
+          { name: 'g1', members: [{ provider: 'g2', model: 'x' }] },
+        ],
+      }),
+    ).toThrow(
+      /groups\[1\]\.members\[0\]\.provider = "g2" is a route group name/,
+    );
+  });
+
+  it('组名重复抛错(重复名会让两个组共用同一 provider/模型 id)', () => {
+    expect(() =>
+      resolveConfig({
+        groups: [
+          { name: 'dup', members: [{ provider: 'a', model: 'x' }] },
+          { name: 'dup', members: [{ provider: 'b', model: 'y' }] },
+        ],
+      }),
+    ).toThrow(/is duplicated/);
+  });
+
+  it('多组并存:互不影响 legacy 链(roleChains/fallbackChains 照常解析)', () => {
+    const c = resolveConfig({
+      fallbackChains: ['deepseek/deepseek-chat'],
+      roleChains: { subagent: ['glm/glm-4.6'] },
+      groups: [
+        VALID_GROUP,
+        { name: 'backup', members: [{ provider: 'openai', model: 'gpt-4o' }] },
+      ],
+    });
+    expect(c.groups.map((g) => g.name)).toEqual(['general', 'backup']);
+    expect(c.chain).toEqual([{ provider: 'deepseek', model: 'deepseek-chat' }]);
+    expect(c.roleChains.get('subagent')).toHaveLength(1);
   });
 });
 
@@ -2660,6 +2839,7 @@ describe('Config schema', () => {
       'enabled',
       'fallbackChains',
       'roleChains',
+      'groups',
       'maxRetries',
       'baseDelayMs',
       'maxDelayMs',
@@ -2754,6 +2934,7 @@ describe('Config schema 国际化(desc i18n 映射)', () => {
       'enabled',
       'fallbackChains',
       'roleChains',
+      'groups',
       'maxRetries',
       'baseDelayMs',
       'maxDelayMs',
@@ -2788,6 +2969,44 @@ describe('Config schema 国际化(desc i18n 映射)', () => {
       expectDescMap(
         inner[fieldName]?.meta?.description,
         `fallbackChains.${fieldName}`,
+      );
+    }
+  });
+
+  it('groups 内层 Group / GroupMember 字段同样携带 i18n 描述映射', () => {
+    const groupsNode = fieldOf('groups') as unknown as
+      | {
+          inner?: {
+            dict?: Record<
+              string,
+              {
+                meta?: { description?: unknown };
+                inner?: { dict?: Record<string, SchemaNode> };
+              }
+            >;
+          };
+        }
+      | undefined;
+    const groupFields = groupsNode?.inner?.dict ?? {};
+    for (const fieldName of ['name', 'displayName', 'description', 'members']) {
+      expect(
+        groupFields[fieldName],
+        `missing group field ${fieldName}`,
+      ).toBeDefined();
+      expectDescMap(
+        groupFields[fieldName]?.meta?.description,
+        `groups.${fieldName}`,
+      );
+    }
+    const memberFields = groupFields.members?.inner?.dict ?? {};
+    for (const fieldName of ['provider', 'model', 'reasoningEffort']) {
+      expect(
+        memberFields[fieldName],
+        `missing group member field ${fieldName}`,
+      ).toBeDefined();
+      expectDescMap(
+        memberFields[fieldName]?.meta?.description,
+        `groups.members.${fieldName}`,
       );
     }
   });

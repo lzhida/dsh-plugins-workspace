@@ -291,6 +291,7 @@ describe('observability apply 集成(守卫 + 状态路由)', () => {
         listeners.push({ event, listener });
         return () => true;
       },
+      emit(): void {},
       inject(names: readonly string[], cb: (sub: unknown) => void): void {
         if (!names.includes('webServer')) return;
         cb({
@@ -499,5 +500,72 @@ describe('observability apply 集成(守卫 + 状态路由)', () => {
     };
     expect(payload.ok).toBe(false);
     expect(payload.error.code).toBe('NOT_FOUND');
+  });
+
+  it('状态路由暴露路由组配置摘要(含成员冷却标记)与 groupRoutes 视图', async () => {
+    const { routes } = setupObs({
+      groups: [
+        {
+          name: 'main',
+          displayName: '主力',
+          description: '默认组',
+          members: [
+            { provider: 'openai', model: 'a', reasoningEffort: 'high' },
+            { provider: 'anthropic', model: 'b' },
+          ],
+        },
+      ],
+    });
+    const calls: { status?: number; body?: string } = {};
+    await routes[0].handler(
+      { url: '/dsh-llm-fallback/status' },
+      {
+        writeHead(s: number) {
+          calls.status = s;
+        },
+        end(b?: string) {
+          calls.body = b;
+        },
+      },
+    );
+    expect(calls.status).toBe(200);
+    const payload = JSON.parse(calls.body ?? '{}') as {
+      ok: boolean;
+      value: {
+        groups: Array<{
+          name: string;
+          provider: string;
+          model: string;
+          displayName: string;
+          description?: string;
+          members: Array<{
+            provider: string;
+            model: string;
+            reasoningEffort?: string;
+            cooling: boolean;
+          }>;
+        }>;
+        groupRoutes: unknown[];
+      };
+    };
+    expect(payload.value.groups).toEqual([
+      {
+        name: 'main',
+        provider: 'main',
+        model: 'main',
+        displayName: '主力',
+        description: '默认组',
+        members: [
+          {
+            provider: 'openai',
+            model: 'a',
+            reasoningEffort: 'high',
+            cooling: false,
+          },
+          { provider: 'anthropic', model: 'b', cooling: false },
+        ],
+      },
+    ]);
+    expect(payload.value.groupRoutes).toEqual([]);
   });
 });

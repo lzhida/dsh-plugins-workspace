@@ -1,6 +1,6 @@
 {
   "name": "@zhidal/dsh-llm-fallback",
-  "description": "dsh-llm-fallback 插件：拦截全局 LLM 调用，会话指定的模型（事实主模型）失败时按 fallbackChains 纯回退队列自动切换到下一个候选 provider/model；同候选重试预算固定跟随官方 dsh-llm-retry（provider 重试策略，默认 5），耗尽才切换；失败候选冷却支持配额感知/熔断递增/retry-after 对齐；支持候选级 reasoningEffort/maxTokens 覆盖；对话不中断。",
+  "description": "dsh-llm-fallback 插件：拦截全局 LLM 调用，会话指定的模型（事实主模型）失败时按 fallbackChains 纯回退队列自动切换到下一个候选 provider/model；同候选重试预算固定跟随官方 dsh-llm-retry（provider 重试策略，默认 5），耗尽才切换；失败候选冷却支持配额感知/熔断递增/retry-after 对齐；支持候选级 reasoningEffort/maxTokens 覆盖；支持模型路由组（groups，每组作为独立提供商暴露，组名自定义，请求内按成员顺序透明切换，复用冷却/熔断）；对话不中断。",
   "version": "0.6.0",
   "engines": {
     "node": "^24.22.3 || >=26.13.1",
