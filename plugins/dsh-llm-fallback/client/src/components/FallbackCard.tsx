@@ -4,15 +4,17 @@
  * - `view === 'summary'`：插件列表行/详情头的一句话说明（在调用任何
  *   hook 之前提前返回，符合 hooks 规则）。
  * - 其余（`view === 'page'`）：插件详情页「配置」区块的完整表单——
- *   运行时状态面板（只读，0.9.0）、启用开关、回退队列、模型目录（搜索+
- *   勾选）、最大切换候选数、失败候选冷却、保存/放弃操作区。
+ *   运行时状态面板（只读）、启用开关、失败候选冷却、模型路由组、保存/
+ *   放弃操作区。
  *
- * 状态模型（对齐旧版手写实现）：
+ * 0.7.0 起路由组是唯一机制：旧回退队列/时间窗/候选级覆盖的 UI 已随
+ * 服务端移除，表单只编辑 enabled + 冷却/熔断四字段 + groups。
+ *
+ * 状态模型：
  * - configForms 快照订阅（scope.getSnapshot/subscribe 契约）；
- * - 单一草稿对象（旧版 8 个 useState 平铺的收敛；null = 无未保存编辑），
- *   保存闸 = isDirty（脏检查）+
+ * - 单一草稿对象（null = 无未保存编辑），保存闸 = isDirty（脏检查）+
  *   revision 一致性（冲突检测，err.code SETTINGS_CONFLICT 同映射）；
- * - 模型目录共享（useModelCatalog）；
+ * - 模型目录共享（useModelCatalog，供 GroupsSection 挑选成员）；
  * - locale 快照订阅（useLocaleTick）驱动语言切换即时重渲染。
  *
  * 样式体系：Tailwind 工具类（shadcn/ui 语义 token，theme.css 映射宿主
@@ -23,26 +25,16 @@
 
 import * as React from 'react';
 import { useLocaleTick, useModelCatalog, useRuntimeStatus } from '../hooks.ts';
-import {
-  pruneStaleRoutes,
-  staleRouteKeys,
-  type CatalogSnapshotLike,
-  type Route,
-} from '../lib/catalog.ts';
+import type { CatalogSnapshotLike } from '../lib/catalog.ts';
 import {
   beginDraft,
   buildMutations,
-  cloneRules,
-  DEFAULT_TIME_WINDOW_RULES,
   groupsValid,
   isDirty,
   readSavedSettings,
   resolveView,
-  rulesValid,
-  toSelectedMap,
   type DraftState,
   type GroupInput,
-  type TimeWindowRuleInput,
 } from '../lib/settings.ts';
 import type {
   CardProps,
@@ -53,11 +45,8 @@ import type {
 } from '../types.ts';
 import { cn } from '../lib/cn.ts';
 import { NumberRow, SectionCard, SwitchRow } from './fields.tsx';
-import { CatalogPicker, type CatalogData } from './CatalogPicker.tsx';
 import { GroupsSection } from './GroupsSection.tsx';
-import { QueueSection } from './QueueSection.tsx';
 import { StatusSection } from './StatusSection.tsx';
-import { TimeWindowSection } from './TimeWindowSection.tsx';
 import { Button } from './ui/button.tsx';
 
 /** 配置卡 props（t 由 plugin 层注入；scope/remote 来自客户端上下文）。 */
@@ -77,11 +66,8 @@ export function FallbackCard(props: FallbackCardProps): React.ReactElement {
   return <FallbackCardPage {...props} />;
 }
 
-/**
- * 保存错误态（conflict = revision 冲突；twInvalid = 时间窗规则非法阻止
- * 保存；groupsInvalid = 路由组非法阻止保存）。
- */
-type SaveError = 'conflict' | 'failed' | 'twInvalid' | 'groupsInvalid' | null;
+/** 保存错误态（conflict = revision 冲突；groupsInvalid = 路由组非法阻止保存）。 */
+type SaveError = 'conflict' | 'failed' | 'groupsInvalid' | null;
 
 /** 完整配置表单（page 视图）。 */
 function FallbackCardPage(props: FallbackCardProps): React.ReactElement {
@@ -100,21 +86,13 @@ function FallbackCardPage(props: FallbackCardProps): React.ReactElement {
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<SaveError>(null);
 
-  // 队列 picker 的搜索词（纯视图过滤：不影响草稿、队列与保存逻辑）。
-  const [search, setSearch] = React.useState('');
+  // 模型目录（GroupsSection 成员挑选数据源）。
+  const { cat } = useModelCatalog(remote);
 
-  // 模型目录（队列 picker 数据源）。
-  const { cat, reload } = useModelCatalog(remote);
-  const catalog = React.useMemo<CatalogData>(
-    () => ({ groups: cat.groups, status: cat.status, onRetry: reload }),
-    [cat, reload],
-  );
-
-  // 运行时状态面板（0.9.0）：只读展示，失败静默不渲染。
+  // 运行时状态面板：只读展示，失败静默不渲染。
   const runtime = useRuntimeStatus();
 
-  // 失效判定目录快照：仅目录 ready 时提供（loading/error/idle → null，
-  // 绝不误标）；含查询失败的 provider 集（这些 provider 的条目不标失效）。
+  // 成员挑选用的目录快照：仅目录 ready 时提供（loading/error/idle → null）。
   const catalogSnapshot = React.useMemo<CatalogSnapshotLike | null>(
     () =>
       cat.status === 'ready'
@@ -145,78 +123,6 @@ function FallbackCardPage(props: FallbackCardProps): React.ReactElement {
     setDraft({ ...base, ...patch(base) });
   }
 
-  function toggleModel(provider: string, model: string): void {
-    if (!writable || busy) return;
-    const key = provider + '/' + model;
-    const base = ensureDraft().queue;
-    const exists = base.some((r) => r.provider + '/' + r.model === key);
-    const next = exists
-      ? base.filter((r) => r.provider + '/' + r.model !== key)
-      : base.concat([{ provider, model }]);
-    patchDraft(() => ({ queue: next }));
-    setError(null);
-  }
-
-  function move(index: number, delta: number): void {
-    if (!writable || busy) return;
-    const base = ensureDraft().queue.slice();
-    const target = index + delta;
-    if (target < 0 || target >= base.length) return;
-    const tmp = base[index];
-    base[index] = base[target];
-    base[target] = tmp;
-    patchDraft(() => ({ queue: base }));
-  }
-  function removeAt(index: number): void {
-    if (!writable || busy) return;
-    const base = ensureDraft().queue.slice();
-    base.splice(index, 1);
-    patchDraft(() => ({ queue: base }));
-  }
-
-  /** 行内编辑候选级参数覆盖（0.7.0）：patch 合并进该条草稿路由。 */
-  function patchQueueEntry(index: number, patch: Partial<Route>): void {
-    if (!writable || busy) return;
-    const base = ensureDraft().queue.slice();
-    const target = base[index];
-    if (!target) return;
-    base[index] = { ...target, ...patch };
-    patchDraft(() => ({ queue: base }));
-  }
-
-  /** 一键清理失效条目：显式草稿动作（仍需保存生效）。无可清理项时 no-op。 */
-  function clearStale(): void {
-    if (!writable || busy) return;
-    const base = ensureDraft().queue;
-    const kept = pruneStaleRoutes(catalogSnapshot, base);
-    if (kept === base) return;
-    patchDraft(() => ({ queue: kept }));
-  }
-
-  /**
-   * 时间窗开关：开启且规则为空时自动填入官方错峰预置模板（D3 决策：
-   * 预置官方默认——高峰 08:30–00:30 避让 / 错峰 00:30–08:30 优先
-   * deepseek-*），用户可再改或一键重填。关闭不改规则（重开找回原编辑）。
-   */
-  function toggleTimeWindow(): void {
-    if (!writable || busy) return;
-    const nextEnabled = !view.timeWindowEnabled;
-    const rules =
-      nextEnabled && view.timeWindowRules.length === 0
-        ? cloneRules(DEFAULT_TIME_WINDOW_RULES)
-        : view.timeWindowRules;
-    patchDraft(() => ({
-      timeWindowEnabled: nextEnabled,
-      timeWindowRules: rules,
-    }));
-  }
-
-  /** 规则编辑（TimeWindowSection 回传整组不可变新数组）。 */
-  function changeTimeWindowRules(rules: TimeWindowRuleInput[]): void {
-    if (!writable || busy) return;
-    patchDraft(() => ({ timeWindowRules: rules }));
-  }
-
   /** 路由组编辑（GroupsSection 回传整组不可变新数组）。 */
   function changeGroups(groups: GroupInput[]): void {
     if (!writable || busy) return;
@@ -236,32 +142,16 @@ function FallbackCardPage(props: FallbackCardProps): React.ReactElement {
       setError('conflict');
       return;
     }
-    // 时间窗规则非法 → 阻止保存并提示（对齐 v1「非法规则阻止保存」）：
-    // 宿主 resolveTimeWindow 对非法规则抛错（保留 last-good），这里在
-    // 写入前拦截，避免用户存了永远不生效的规则还以为已开启。
-    if (!rulesValid(view.timeWindowRules)) {
-      setError('twInvalid');
-      return;
-    }
-    // 路由组非法 → 同样阻止保存并提示（宿主 resolveConfig 会拒绝非法组，
+    // 路由组非法 → 阻止保存并提示（宿主 resolveConfig 会拒绝非法组，
     // 在写入前拦截，避免用户存了永远不生效/报错的路由组）。
     if (!groupsValid(view.groups)) {
       setError('groupsInvalid');
       return;
     }
-    // 保存路径剔除失效条目（分支 B）：写入载荷不含"不在当前目录"的候选
-    // ——剔除是本次显式保存动作的一部分，不做任何服务端/后台静默剔除。
-    // 目录不可用（catalogSnapshot null）时 pruneStaleRoutes 原样返回，
-    // 行为与旧版一致。
-    const staleCount = staleRouteKeys(catalogSnapshot, view.queue).size;
-    const effView =
-      staleCount > 0
-        ? { ...view, queue: pruneStaleRoutes(catalogSnapshot, view.queue) }
-        : view;
     setBusy(true);
     setError(null);
     scope
-      .mutate(buildMutations(effView), revision)
+      .mutate(buildMutations(view), revision)
       .then(() => {
         setBusy(false);
         discard();
@@ -283,24 +173,20 @@ function FallbackCardPage(props: FallbackCardProps): React.ReactElement {
     );
   }
 
-  const selected = toSelectedMap(view.queue);
-
   // 状态行文案（只读 / 冲突 / 非法 / 失败 / 保存中 / 未保存）。
   const statusText: string | null = !writable
     ? t('readonly')
     : error === 'conflict'
       ? t('conflict')
-      : error === 'twInvalid'
-        ? t('twInvalid')
-        : error === 'groupsInvalid'
-          ? t('groupsInvalid')
-          : error === 'failed'
-            ? t('failed')
-            : busy
-              ? t('saving')
-              : dirty
-                ? t('dirty')
-                : null;
+      : error === 'groupsInvalid'
+        ? t('groupsInvalid')
+        : error === 'failed'
+          ? t('failed')
+          : busy
+            ? t('saving')
+            : dirty
+              ? t('dirty')
+              : null;
 
   return (
     <div className="flex flex-col gap-3 py-1 text-foreground">
@@ -318,39 +204,7 @@ function FallbackCardPage(props: FallbackCardProps): React.ReactElement {
           label={t('enabled')}
           hint={t('enabledDesc')}
         />
-        <div className="h-px bg-border" />
-        <NumberRow
-          label={t('maxRetries')}
-          hint={t('maxRetriesHint')}
-          value={view.maxRetries}
-          disabled={!writable || busy}
-          onChange={(n) => patchDraft(() => ({ maxRetries: n }))}
-        />
       </SectionCard>
-
-      <QueueSection
-        t={t}
-        queue={view.queue}
-        catalog={catalogSnapshot}
-        writable={writable}
-        busy={busy}
-        onMove={move}
-        onRemove={removeAt}
-        onClearStale={clearStale}
-        onPatch={patchQueueEntry}
-      />
-
-      <CatalogPicker
-        t={t}
-        hintKey="catalogHint"
-        catalog={catalog}
-        selected={selected}
-        onToggle={toggleModel}
-        writable={writable}
-        busy={busy}
-        search={search}
-        onSearch={setSearch}
-      />
 
       <SectionCard title={t('sectionCooldown')}>
         <SwitchRow
@@ -406,17 +260,6 @@ function FallbackCardPage(props: FallbackCardProps): React.ReactElement {
           </>
         )}
       </SectionCard>
-
-      <TimeWindowSection
-        t={t}
-        enabled={view.timeWindowEnabled}
-        rules={view.timeWindowRules}
-        writable={writable}
-        busy={busy}
-        invalid={!rulesValid(view.timeWindowRules)}
-        onToggle={toggleTimeWindow}
-        onRulesChange={changeTimeWindowRules}
-      />
 
       <GroupsSection
         t={t}

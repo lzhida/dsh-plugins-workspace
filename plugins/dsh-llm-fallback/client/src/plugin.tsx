@@ -48,6 +48,7 @@ export const inject = [
   'locale',
   'remote',
   'remote.session',
+  'remote.models',
   'configForms',
 ];
 

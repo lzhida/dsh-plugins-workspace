@@ -1,6 +1,6 @@
 {
   "name": "@zhidal/dsh-llm-fallback",
-  "description": "dsh-llm-fallback 插件：拦截全局 LLM 调用，会话指定的模型（事实主模型）失败时按 fallbackChains 纯回退队列自动切换到下一个候选 provider/model；同候选重试预算固定跟随官方 dsh-llm-retry（provider 重试策略，默认 5），耗尽才切换；失败候选冷却支持配额感知/熔断递增/retry-after 对齐；支持候选级 reasoningEffort/maxTokens 覆盖；支持模型路由组（groups，每组作为独立提供商暴露，组名自定义，请求内按成员顺序透明切换，复用冷却/熔断）；对话不中断。",
+  "description": "dsh-llm-fallback 插件：以模型路由组（groups）实现 LLM 回退——每个组注册为独立 dsh 提供商（provider id 与唯一模型 id 均为组名），单次请求内按成员顺序透明切换（首个内容块产出前遇可重试失败自动切下一成员），组成员支持 reasoningEffort/maxTokens 成员级覆盖；跨组共享冷却/熔断/配额与 retry-after 对齐记账；会话路由粘性、组内切换可观测性（状态面板 + 按天统计）与动态成员 badge；0.7.0 起旧回退链整体移除，对话不中断。",
   "version": "0.6.0",
   "engines": {
     "node": "^24.22.3 || >=26.13.1",
@@ -47,8 +47,6 @@
     "@deepseek-ai/dsh-agent": "0.3.0-rc.2",
     "@deepseek-ai/dsh-llm": "0.3.0-rc.2",
     "@deepseek-ai/dsh-system-prompt": "0.3.0-rc.2",
-    "@radix-ui/react-checkbox": "^1.4.1",
-    "@radix-ui/react-scroll-area": "^1.4.0",
     "@radix-ui/react-switch": "^1.4.1",
     "@tailwindcss/cli": "^4.3.3",
     "@types/react": "^19.3.0",

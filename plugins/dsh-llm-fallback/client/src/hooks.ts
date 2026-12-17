@@ -134,7 +134,8 @@ export async function fetchModelCatalog(
 
 /**
  * 运行时状态快照(插件宿主 HTTP 路由 /dsh-llm-fallback/status 的返回体)。
- * 数据仅本机回环可读,统计含今日计数、最近切换与冷却中候选。
+ * 数据仅本机回环可读,统计含今日计数、最近切换、冷却中候选、路由组配置
+ * 快照与会话粘性路由记录。
  */
 export type RuntimeStatus = {
   day: string;
@@ -158,8 +159,36 @@ export type RuntimeStatus = {
     reason: string;
     sessionId?: string;
   }>;
-  incidents: number;
-  cooldowns: Array<{ route: string; untilMs: number }>;
+  /** 当前冷却中的 route(provider/model),source 为冷却决策来源。 */
+  cooldowns: Array<{
+    route: string;
+    untilMs: number;
+    source?:
+      'reported-reset' | 'quota-window' | 'retry-after' | 'breaker' | 'default';
+  }>;
+  /** 路由组配置快照(成员含 maxTokens 覆盖与实时冷却标记)。 */
+  groups: Array<{
+    name: string;
+    provider: string;
+    model: string;
+    displayName: string;
+    description?: string;
+    members: Array<{
+      provider: string;
+      model: string;
+      reasoningEffort?: string;
+      maxTokens?: number;
+      cooling: boolean;
+    }>;
+  }>;
+  /** 会话 → 最近实际服务成员(粘性路由,seq=累计组内切换成功数)。 */
+  groupRoutes: Array<{
+    sessionId: string;
+    group: string;
+    member: string;
+    at: number;
+    switches: number;
+  }>;
   sessions: Array<{ sessionId: string; route: string; switched: boolean }>;
   guardExpectedCount: number;
 };
