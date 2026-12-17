@@ -28,8 +28,10 @@ import {
   type Route,
 } from '../lib/catalog.ts';
 import type { TFn } from '../types.ts';
+import { SectionCard } from './fields.tsx';
 import { Badge } from './ui/badge.tsx';
 import { Button } from './ui/button.tsx';
+import { Input } from './ui/input.tsx';
 
 /** 回退队列区块 props。 */
 export interface QueueSectionProps {
@@ -47,12 +49,6 @@ export interface QueueSectionProps {
   onPatch(index: number, patch: Partial<Route>): void;
 }
 
-/** 行内小输入的公共样式（高度对齐 Badge/图标按钮行）。 */
-const INLINE_INPUT_CLASS =
-  'h-6 rounded border border-border bg-background px-1.5 text-xs ' +
-  'text-foreground placeholder:text-muted-foreground/70 ' +
-  'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring';
-
 /** 行内编辑单条候选的参数覆盖字段。 */
 function RouteOverrides(props: {
   t: TFn;
@@ -62,9 +58,12 @@ function RouteOverrides(props: {
 }): React.ReactElement {
   const { t, route, disabled } = props;
   return (
-    <span className="flex items-center gap-1">
-      <input
-        className={INLINE_INPUT_CLASS + ' w-20'}
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border pt-2">
+      <span className="shrink-0 text-[11px] text-muted-foreground">
+        {t('queueEffort')}
+      </span>
+      <Input
+        className="h-6 w-[128px] px-1.5 text-xs"
         value={route.reasoningEffort ?? ''}
         placeholder={t('queueEffortPlaceholder')}
         title={t('queueEffortHint')}
@@ -72,8 +71,11 @@ function RouteOverrides(props: {
         disabled={disabled}
         onChange={(e) => props.onPatch({ reasoningEffort: e.target.value })}
       />
-      <input
-        className={INLINE_INPUT_CLASS + ' w-16'}
+      <span className="ml-1 shrink-0 text-[11px] text-muted-foreground">
+        {t('queueMaxTokens')}
+      </span>
+      <Input
+        className="h-6 w-[112px] px-1.5 text-xs tabular-nums"
         value={route.maxTokens === undefined ? '' : String(route.maxTokens)}
         placeholder={t('queueMaxTokensPlaceholder')}
         title={t('queueMaxTokensHint')}
@@ -96,7 +98,7 @@ function RouteOverrides(props: {
           });
         }}
       />
-    </span>
+    </div>
   );
 }
 
@@ -111,16 +113,14 @@ export function QueueSection(props: QueueSectionProps): React.ReactElement {
   const staleCount = staleKeys.size;
   const editDisabled = !props.writable || props.busy;
   return (
-    <section className="flex flex-col gap-2">
-      <div className="flex items-center justify-between gap-2">
-        <div className="text-[13px] font-semibold text-foreground">
-          {t('queue')}
-        </div>
-        {staleCount > 0 ? (
+    <SectionCard
+      title={t('queue')}
+      action={
+        staleCount > 0 ? (
           <Button
             variant="outline"
             size="sm"
-            className="h-6 px-2 text-xs text-destructive"
+            className="h-6 border-destructive/50 px-2 text-xs text-destructive hover:bg-destructive/10"
             disabled={editDisabled}
             title={t('clearStaleHint')}
             aria-label={t('clearStale')}
@@ -128,10 +128,13 @@ export function QueueSection(props: QueueSectionProps): React.ReactElement {
           >
             {t('clearStale') + ' (' + String(staleCount) + ')'}
           </Button>
-        ) : null}
-      </div>
+        ) : undefined
+      }
+    >
       {queue.length === 0 ? (
-        <div className="text-xs text-muted-foreground">{t('queueEmpty')}</div>
+        <div className="rounded-md border border-dashed border-border px-3 py-3 text-center text-xs text-muted-foreground">
+          {t('queueEmpty')}
+        </div>
       ) : (
         <div className="flex flex-col gap-1.5">
           {queue.map((route, index) => {
@@ -141,69 +144,77 @@ export function QueueSection(props: QueueSectionProps): React.ReactElement {
               <div
                 key={key}
                 className={
-                  'flex items-center gap-2 rounded-md border px-2 py-1.5 ' +
-                  (stale
-                    ? 'border-destructive/50 bg-surface'
-                    : 'border-border bg-surface')
+                  'flex flex-col gap-2 rounded-md border bg-background px-2.5 py-2 ' +
+                  (stale ? 'border-destructive/50' : 'border-border')
                 }
               >
-                <Badge>{t('fallbackN') + ' ' + (index + 1)}</Badge>
-                <span className="min-w-0 flex-1 truncate text-[13px]">
-                  {queueEntryLabel(catalog, route)}
-                  <span className="ml-1.5 text-xs text-muted-foreground">
-                    {key}
-                  </span>
-                </span>
-                {stale ? (
+                <div className="flex items-center gap-2">
                   <Badge
                     variant="outline"
-                    className="border-destructive/60 text-destructive"
-                    title={t('staleHint')}
+                    className="shrink-0 border-border bg-secondary px-2 py-0.5 text-xs leading-4 font-medium text-foreground"
                   >
-                    {t('stale')}
+                    {t('fallbackN') + ' ' + (index + 1)}
                   </Badge>
-                ) : null}
+                  <span className="min-w-0 flex-1 truncate text-[13px]">
+                    {queueEntryLabel(catalog, route)}
+                    <span className="ml-1.5 text-xs text-muted-foreground">
+                      {key}
+                    </span>
+                  </span>
+                  {stale ? (
+                    <Badge
+                      variant="outline"
+                      className="shrink-0 border-destructive/60 text-destructive"
+                      title={t('staleHint')}
+                    >
+                      {t('stale')}
+                    </Badge>
+                  ) : null}
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      disabled={editDisabled || index === 0}
+                      title={t('moveUp')}
+                      aria-label={t('moveUp')}
+                      onClick={() => props.onMove(index, -1)}
+                    >
+                      ↑
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      disabled={editDisabled || index === queue.length - 1}
+                      title={t('moveDown')}
+                      aria-label={t('moveDown')}
+                      onClick={() => props.onMove(index, 1)}
+                    >
+                      ↓
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="hover:text-destructive"
+                      disabled={editDisabled}
+                      title={t('remove')}
+                      aria-label={t('remove')}
+                      onClick={() => props.onRemove(index)}
+                    >
+                      ✕
+                    </Button>
+                  </div>
+                </div>
                 <RouteOverrides
                   t={t}
                   route={route}
                   disabled={editDisabled}
                   onPatch={(patch) => props.onPatch(index, patch)}
                 />
-                <Button
-                  variant="outline"
-                  size="icon"
-                  disabled={editDisabled || index === 0}
-                  title={t('moveUp')}
-                  aria-label={t('moveUp')}
-                  onClick={() => props.onMove(index, -1)}
-                >
-                  ↑
-                </Button>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  disabled={editDisabled || index === queue.length - 1}
-                  title={t('moveDown')}
-                  aria-label={t('moveDown')}
-                  onClick={() => props.onMove(index, 1)}
-                >
-                  ↓
-                </Button>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  disabled={editDisabled}
-                  title={t('remove')}
-                  aria-label={t('remove')}
-                  onClick={() => props.onRemove(index)}
-                >
-                  ✕
-                </Button>
               </div>
             );
           })}
         </div>
       )}
-    </section>
+    </SectionCard>
   );
 }

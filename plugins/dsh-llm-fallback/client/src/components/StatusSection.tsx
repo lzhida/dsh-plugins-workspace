@@ -15,6 +15,7 @@
 import * as React from 'react';
 import type { RuntimeStatusState } from '../hooks.ts';
 import type { TFn } from '../types.ts';
+import { SectionCard } from './fields.tsx';
 import { Badge } from './ui/badge.tsx';
 import { Button } from './ui/button.tsx';
 
@@ -34,11 +35,10 @@ export function StatusSection(props: StatusSectionProps): React.ReactElement {
   const { value } = state;
   const recent = value.recent.slice(0, 8);
   return (
-    <section className="flex flex-col gap-2" data-testid="status-section">
-      <div className="flex items-center justify-between gap-2">
-        <div className="text-[13px] font-semibold text-foreground">
-          {t('runtimeTitle')}
-        </div>
+    <SectionCard
+      title={t('runtimeTitle')}
+      testId="status-section"
+      action={
         <Button
           variant="outline"
           size="sm"
@@ -48,32 +48,45 @@ export function StatusSection(props: StatusSectionProps): React.ReactElement {
         >
           {t('runtimeReload')}
         </Button>
-      </div>
+      }
+    >
       <div className="flex flex-wrap items-center gap-1.5">
-        <Badge variant="outline">
+        <Badge
+          variant="outline"
+          className="rounded-md border-border bg-background px-2 py-0.5 text-xs leading-5 font-medium tabular-nums"
+        >
           {t('runtimeAttempts') + ' ' + String(value.totals.attempts)}
         </Badge>
-        <Badge variant="outline">
+        <Badge
+          variant="outline"
+          className="rounded-md border-border bg-background px-2 py-0.5 text-xs leading-5 font-medium tabular-nums"
+        >
           {t('runtimeFailures') + ' ' + String(value.totals.failures)}
         </Badge>
-        <Badge variant="outline">
+        <Badge
+          variant="outline"
+          className="rounded-md border-border bg-background px-2 py-0.5 text-xs leading-5 font-medium tabular-nums"
+        >
           {t('runtimeSwitches') + ' ' + String(value.totals.switches)}
         </Badge>
         {value.incidents > 0 ? (
           <Badge
             variant="outline"
-            className="border-destructive/60 text-destructive"
+            className="rounded-md border-destructive/60 bg-background px-2 py-0.5 text-xs leading-5 font-medium tabular-nums text-destructive"
             title={t('runtimeIncidentsHint')}
           >
             {t('runtimeIncidents') + ' ' + String(value.incidents)}
           </Badge>
         ) : null}
-        <Badge variant="outline">
+        <Badge
+          variant="outline"
+          className="rounded-md border-border bg-background px-2 py-0.5 text-xs leading-5 font-medium tabular-nums"
+        >
           {t('runtimeCooldowns') + ' ' + String(value.cooldowns.length)}
         </Badge>
       </div>
       <div className="flex flex-col gap-1.5">
-        <div className="text-xs text-muted-foreground">
+        <div className="text-[11px] font-medium tracking-wide text-muted-foreground">
           {t('runtimeRecent')}
         </div>
         {recent.length === 0 ? (
@@ -84,7 +97,7 @@ export function StatusSection(props: StatusSectionProps): React.ReactElement {
           recent.map((event, index) => (
             <div
               key={String(event.at) + '-' + String(index)}
-              className="flex items-center gap-2 rounded-md border border-border bg-surface px-2 py-1.5 text-[13px]"
+              className="flex items-center gap-2 rounded-md border border-border bg-background px-2.5 py-1.5 text-[13px]"
             >
               <span className="min-w-0 flex-1 truncate">
                 {event.from + ' → ' + event.to}
@@ -96,6 +109,6 @@ export function StatusSection(props: StatusSectionProps): React.ReactElement {
           ))
         )}
       </div>
-    </section>
+    </SectionCard>
   );
 }

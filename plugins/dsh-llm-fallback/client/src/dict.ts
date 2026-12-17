@@ -21,6 +21,8 @@ export const DICT: Dict = {
     title: '模型回退',
     intro:
       '会话指定的模型失败时,自动按队列顺序切换到下一个模型(对话不中断)。本队列是纯回退候选,不含会话指定的模型。',
+    sectionBasics: '基础设置',
+    sectionCooldown: '冷却与熔断',
     enabled: '启用',
     enabledDesc: '关闭后不再拦截模型失败',
     queue: '回退队列(可上移/下移调整顺序)',
@@ -80,6 +82,7 @@ export const DICT: Dict = {
     runtimeCooldowns: '冷却中',
     runtimeRecent: '最近切换',
     runtimeRecentEmpty: '暂无切换记录',
+    sectionTimeWindow: '时间窗切换 / 错峰优先',
     timeWindowEnabled: '时间窗切换/错峰优先',
     timeWindowEnabledHint:
       '配置的窗口内,按规则把候选预填进失败冷却表(到期 = 窗口结束),请求自动改写切走;窗口结束由惰性过期自动恢复优先级,无需定时器',
@@ -102,6 +105,24 @@ export const DICT: Dict = {
     twEmpty: '暂无规则;可填入官方模板或手动添加',
     twInvalid:
       '时间窗规则无效:provider 匹配不能为空,且每条规则至少要有一个合法的 HH:mm 窗口',
+    sectionGroups: '模型路由组',
+    groups: '模型路由组(每组作为可选提供商,请求内自动切换成员)',
+    groupsHint:
+      '每个组以独立提供商暴露(提供商 id 即组名),该提供商下只有一个同名模型;在会话里选中它后,请求按成员顺序尝试,首个内容块产出前失败会自动切到下一成员(用户无感知),已产出内容后不再切换。组成员复用冷却/熔断记录',
+    groupsEmpty: '尚未配置路由组;可添加组并从下方模型目录挑选成员',
+    groupsAdd: '添加路由组',
+    groupsRemove: '删除路由组',
+    groupName: '组名',
+    groupNamePlaceholder: '自定义组名(如 主力)',
+    groupDisplayName: '显示名(可选)',
+    groupDesc: '描述(可选)',
+    groupMembers: '成员(按顺序尝试)',
+    groupMembersEmpty: '尚未添加成员;从目录挑选追加到末尾',
+    groupAddMember: '添加成员',
+    groupMemberEffort: '推理力度覆盖',
+    groupMemberEffortPlaceholder: '力度(留空沿用)',
+    groupsInvalid:
+      '路由组无效:组名须非空、≤64 字符、无首尾空白、不含 "/" 与控制字符且唯一;每组至少一个成员,成员 provider/model 不能为空且不能使用任何路由组名(禁止自嵌套)',
     save: '保存',
     discard: '放弃修改',
     saving: '保存中…',
@@ -117,6 +138,8 @@ export const DICT: Dict = {
     title: 'Model fallback',
     intro:
       'When the model selected in the session fails, the next model in the queue is tried automatically (the conversation is not interrupted). This queue holds pure fallback candidates — the session-selected primary is not configured here.',
+    sectionBasics: 'Basics',
+    sectionCooldown: 'Cooldown & circuit breaker',
     enabled: 'Enabled',
     enabledDesc: 'When off, model failures are no longer intercepted',
     queue: 'Fallback queue (move up/down to reorder)',
@@ -177,6 +200,7 @@ export const DICT: Dict = {
     runtimeCooldowns: 'Cooling',
     runtimeRecent: 'Recent switches',
     runtimeRecentEmpty: 'No switches recorded yet',
+    sectionTimeWindow: 'Time windows / off-peak priority',
     timeWindowEnabled: 'Time-window switching / off-peak priority',
     timeWindowEnabledHint:
       'During configured windows, candidates matching the rules are prefilled into the failure-cooldown table (expiry = window end) so requests switch away transparently; when a window ends the existing lazy expiry restores priority — no timers',
@@ -199,6 +223,26 @@ export const DICT: Dict = {
     twEmpty: 'No rules yet — use the official preset or add one manually',
     twInvalid:
       'Invalid time-window rule: provider match must not be empty, and every rule needs at least one valid "HH:mm" window',
+    sectionGroups: 'Model route groups',
+    groups:
+      'Model route groups (each group is its own selectable provider that switches members inside a request)',
+    groupsHint:
+      'Each group is exposed as its own provider (provider id = group name) with a single model of the same name; when a session selects it, the request tries members in order and switches transparently to the next member on failure before the first content chunk (no switch after content is emitted). Members share cooldown/breaker records',
+    groupsEmpty:
+      'No route groups yet — add a group and pick members from the catalog below',
+    groupsAdd: 'Add route group',
+    groupsRemove: 'Remove route group',
+    groupName: 'Group name',
+    groupNamePlaceholder: 'custom name, e.g. main',
+    groupDisplayName: 'Display name (optional)',
+    groupDesc: 'Description (optional)',
+    groupMembers: 'Members (tried in order)',
+    groupMembersEmpty: 'No members yet — pick from the catalog to append',
+    groupAddMember: 'Add member',
+    groupMemberEffort: 'Reasoning effort override',
+    groupMemberEffortPlaceholder: 'effort (empty = keep)',
+    groupsInvalid:
+      'Invalid route group: names must be non-empty, at most 64 chars, have no leading/trailing whitespace and no "/" or control characters, and be unique; each group needs at least one member; member provider/model must be non-empty and member provider must not be any route group name (no nesting)',
     save: 'Save',
     discard: 'Discard',
     saving: 'Saving…',

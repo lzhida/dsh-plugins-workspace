@@ -209,7 +209,7 @@ describe('FallbackCard 渲染', () => {
     expect(mutation.revision).toBe(1);
     // 保存载荷与配置字段同步:5 个基础字段 + 时间窗两字段 + 熔断三字段 = 10 op
     // (0.6.0:每候选重试次数 op 已随字段移除)
-    expect(mutation.ops).toHaveLength(10);
+    expect(mutation.ops).toHaveLength(11);
     const chains = mutation.ops.find((op) => op.path[0] === 'fallbackChains');
     expect(chains?.value).toEqual([{ provider: 'prov', model: 'm1' }]);
     const twEnabled = mutation.ops.find(
@@ -275,7 +275,7 @@ describe('FallbackCard 渲染', () => {
     )!;
     saveButton.click();
     await waitFor(() => fake.mutations.length > 0);
-    expect(fake.mutations[0]!.ops).toHaveLength(10);
+    expect(fake.mutations[0]!.ops).toHaveLength(11);
     const enabledOp = fake.mutations[0]!.ops.find(
       (op) => op.path[0] === 'timeWindowEnabled',
     );
@@ -614,5 +614,132 @@ describe('FallbackCard 渲染', () => {
     expect(div.textContent).toContain(t('runtimeIncidents') + ' 1');
     expect(div.textContent).toContain('deepseek/x → openai/a');
     expect(div.textContent).toContain('RATE_LIMIT');
+  });
+
+  it('路由组区块:添加组→选成员→调序与力度→保存载荷携 groups set op', async () => {
+    const fake = fakeScope();
+    const remote = fakeRemoteOf([
+      {
+        id: 'prov',
+        models: [
+          { id: 'm1', name: 'Model One' },
+          { id: 'm2', name: 'Model Two' },
+        ],
+      },
+    ]);
+    const div = mount(
+      <FallbackCard t={t} scope={fake.scope} remote={remote} />,
+    );
+    await waitFor(() => div.textContent!.includes('Model One'));
+    // 添加路由组 → 出现默认组名 group1 与「空成员」非法提示
+    const addGroup = [...div.querySelectorAll('button')].find(
+      (b) => b.textContent === t('groupsAdd'),
+    );
+    expect(addGroup).toBeDefined();
+    addGroup!.click();
+    await waitFor(() =>
+      Boolean(div.querySelector('input[aria-label="组名 1"]')),
+    );
+    expect(
+      (div.querySelector('input[aria-label="组名 1"]') as HTMLInputElement)
+        .value,
+    ).toBe('group1');
+    expect(div.textContent).toContain(t('groupsInvalid'));
+    // 从目录挑选两个成员
+    const select = (): HTMLSelectElement =>
+      div.querySelector('select[aria-label="添加成员 1"]') as HTMLSelectElement;
+    const setSelect = (value: string): void => {
+      const el = select();
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLSelectElement.prototype,
+        'value',
+      )!.set!;
+      setter.call(el, value);
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    setSelect('prov/m1');
+    await waitFor(() => div.textContent!.includes('prov/m1'));
+    setSelect('prov/m2');
+    await waitFor(() => div.textContent!.includes('prov/m2'));
+    // 非法提示消失(组已有成员且组名合法)
+    expect(div.textContent).not.toContain(t('groupsInvalid'));
+    // 调序:把 m2 上移 → 顺序 m2, m1
+    const moveUps = [...div.querySelectorAll('button')].filter(
+      (b) => b.getAttribute('aria-label') === t('moveUp'),
+    );
+    expect(moveUps.length).toBe(2);
+    (moveUps[1] as HTMLButtonElement).click();
+    // 等待重排渲染完成(先 m2 后 m1)
+    await waitFor(() => {
+      const labels = [...div.querySelectorAll('span')]
+        .map((s) => s.textContent)
+        .filter((text) => text === 'prov/m1' || text === 'prov/m2');
+      return labels[0] === 'prov/m2' && labels[1] === 'prov/m1';
+    });
+    // 行内编辑第一个成员的推理力度
+    const effort = (): HTMLInputElement =>
+      div.querySelector(
+        'input[aria-label="推理力度覆盖 1-1"]',
+      ) as HTMLInputElement;
+    const setNativeValue = (input: HTMLInputElement, value: string): void => {
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        'value',
+      )!.set!;
+      setter.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    setNativeValue(effort(), 'high');
+    await waitFor(() => div.textContent!.includes(t('dirty')));
+    // 保存 → groups op 携带调序后的成员与力度覆盖
+    const saveButton = [...div.querySelectorAll('button')].find(
+      (b) => b.textContent === t('save'),
+    )!;
+    saveButton.click();
+    await waitFor(() => fake.mutations.length > 0);
+    const groupsOp = fake.mutations[0]!.ops.find(
+      (op) => op.path[0] === 'groups',
+    );
+    expect(groupsOp?.value).toEqual([
+      {
+        name: 'group1',
+        members: [
+          { provider: 'prov', model: 'm2', reasoningEffort: 'high' },
+          { provider: 'prov', model: 'm1' },
+        ],
+      },
+    ]);
+  });
+
+  it('路由组非法(组名含斜杠)→ 保存被阻止并提示', async () => {
+    const fake = fakeScope({
+      value: {
+        enabled: true,
+        groups: [
+          {
+            name: 'bad/name',
+            members: [{ provider: 'prov', model: 'm1' }],
+          },
+        ],
+      },
+    });
+    const div = mount(
+      <FallbackCard t={t} scope={fake.scope} remote={fakeRemote()} />,
+    );
+    await waitFor(() => div.textContent!.includes(t('groupsInvalid')));
+    // 制造脏状态(与路由组无关的编辑)后可点保存——但保存闸仍拦截
+    const enabledSwitch = [
+      ...div.querySelectorAll('button[role="switch"]'),
+    ][0] as HTMLButtonElement;
+    enabledSwitch.click();
+    await waitFor(() => div.textContent!.includes(t('dirty')));
+    const saveButton = [...div.querySelectorAll('button')].find(
+      (b) => b.textContent === t('save'),
+    )!;
+    saveButton.click();
+    await waitFor(() => fake.mutations.length === 0);
+    // 错误态文案仍为路由组非法提示
+    expect(div.textContent).toContain(t('groupsInvalid'));
+    expect(fake.mutations).toHaveLength(0);
   });
 });

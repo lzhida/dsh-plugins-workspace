@@ -9,8 +9,49 @@
 
 import * as React from 'react';
 import { parseCountInput } from '../lib/settings.ts';
+import { cn } from '../lib/cn.ts';
 import { Input } from './ui/input.tsx';
 import { Switch } from './ui/switch.tsx';
+
+/**
+ * 区块卡片：统一配置卡的视觉分组（标题 + 可选说明/右侧操作 + 内容）。
+ * 白底容器在宿主设置面板的背景上提供清晰边界，内部各行不再各自加框。
+ */
+export function SectionCard(props: {
+  title: React.ReactNode;
+  hint?: React.ReactNode;
+  action?: React.ReactNode;
+  children: React.ReactNode;
+  className?: string;
+  testId?: string;
+}): React.ReactElement {
+  return (
+    <section
+      className={cn(
+        'flex flex-col gap-2.5 rounded-lg border border-border bg-surface px-3.5 py-3',
+        props.className,
+      )}
+      data-testid={props.testId}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <div className="text-[13px] font-semibold leading-5 text-foreground">
+            {props.title}
+          </div>
+          {props.hint ? (
+            <div className="text-xs leading-relaxed text-muted-foreground">
+              {props.hint}
+            </div>
+          ) : null}
+        </div>
+        {props.action ? (
+          <div className="flex shrink-0 items-center gap-2">{props.action}</div>
+        ) : null}
+      </div>
+      <div className="flex flex-col gap-2.5">{props.children}</div>
+    </section>
+  );
+}
 
 /** 左侧「标签 + 次级说明」组合（行布局共用）。 */
 function FieldLabels(props: {
@@ -19,10 +60,12 @@ function FieldLabels(props: {
 }): React.ReactElement {
   return (
     <div className="flex min-w-0 flex-col gap-0.5">
-      <span className="text-[13px] font-semibold text-foreground">
+      <span className="text-[13px] font-medium leading-5 text-foreground">
         {props.label}
       </span>
-      <span className="text-xs text-muted-foreground">{props.hint}</span>
+      <span className="text-xs leading-relaxed text-muted-foreground">
+        {props.hint}
+      </span>
     </div>
   );
 }
@@ -62,7 +105,7 @@ export function NumberRow(props: {
       <Input
         type="number"
         min={0}
-        className="w-[90px] shrink-0 text-right"
+        className="h-7 w-[96px] shrink-0 text-right tabular-nums"
         value={String(props.value)}
         disabled={props.disabled}
         onChange={(event) =>

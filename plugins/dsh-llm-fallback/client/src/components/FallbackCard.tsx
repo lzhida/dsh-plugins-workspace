@@ -34,12 +34,14 @@ import {
   buildMutations,
   cloneRules,
   DEFAULT_TIME_WINDOW_RULES,
+  groupsValid,
   isDirty,
   readSavedSettings,
   resolveView,
   rulesValid,
   toSelectedMap,
   type DraftState,
+  type GroupInput,
   type TimeWindowRuleInput,
 } from '../lib/settings.ts';
 import type {
@@ -49,8 +51,10 @@ import type {
   RemoteFace,
   TFn,
 } from '../types.ts';
-import { NumberRow, SwitchRow } from './fields.tsx';
+import { cn } from '../lib/cn.ts';
+import { NumberRow, SectionCard, SwitchRow } from './fields.tsx';
 import { CatalogPicker, type CatalogData } from './CatalogPicker.tsx';
+import { GroupsSection } from './GroupsSection.tsx';
 import { QueueSection } from './QueueSection.tsx';
 import { StatusSection } from './StatusSection.tsx';
 import { TimeWindowSection } from './TimeWindowSection.tsx';
@@ -73,8 +77,11 @@ export function FallbackCard(props: FallbackCardProps): React.ReactElement {
   return <FallbackCardPage {...props} />;
 }
 
-/** 保存错误态（conflict = revision 冲突；invalid = 时间窗规则非法阻止保存）。 */
-type SaveError = 'conflict' | 'failed' | 'invalid' | null;
+/**
+ * 保存错误态（conflict = revision 冲突；twInvalid = 时间窗规则非法阻止
+ * 保存；groupsInvalid = 路由组非法阻止保存）。
+ */
+type SaveError = 'conflict' | 'failed' | 'twInvalid' | 'groupsInvalid' | null;
 
 /** 完整配置表单（page 视图）。 */
 function FallbackCardPage(props: FallbackCardProps): React.ReactElement {
@@ -210,6 +217,13 @@ function FallbackCardPage(props: FallbackCardProps): React.ReactElement {
     patchDraft(() => ({ timeWindowRules: rules }));
   }
 
+  /** 路由组编辑（GroupsSection 回传整组不可变新数组）。 */
+  function changeGroups(groups: GroupInput[]): void {
+    if (!writable || busy) return;
+    patchDraft(() => ({ groups }));
+    setError(null);
+  }
+
   function discard(): void {
     setDraft(null);
     setError(null);
@@ -226,7 +240,13 @@ function FallbackCardPage(props: FallbackCardProps): React.ReactElement {
     // 宿主 resolveTimeWindow 对非法规则抛错（保留 last-good），这里在
     // 写入前拦截，避免用户存了永远不生效的规则还以为已开启。
     if (!rulesValid(view.timeWindowRules)) {
-      setError('invalid');
+      setError('twInvalid');
+      return;
+    }
+    // 路由组非法 → 同样阻止保存并提示（宿主 resolveConfig 会拒绝非法组，
+    // 在写入前拦截，避免用户存了永远不生效/报错的路由组）。
+    if (!groupsValid(view.groups)) {
+      setError('groupsInvalid');
       return;
     }
     // 保存路径剔除失效条目（分支 B）：写入载荷不含"不在当前目录"的候选
@@ -270,29 +290,43 @@ function FallbackCardPage(props: FallbackCardProps): React.ReactElement {
     ? t('readonly')
     : error === 'conflict'
       ? t('conflict')
-      : error === 'invalid'
+      : error === 'twInvalid'
         ? t('twInvalid')
-        : error === 'failed'
-          ? t('failed')
-          : busy
-            ? t('saving')
-            : dirty
-              ? t('dirty')
-              : null;
+        : error === 'groupsInvalid'
+          ? t('groupsInvalid')
+          : error === 'failed'
+            ? t('failed')
+            : busy
+              ? t('saving')
+              : dirty
+                ? t('dirty')
+                : null;
 
   return (
-    <div className="flex flex-col gap-4 py-1 text-foreground">
-      <div className="text-[13px] text-muted-foreground">{t('intro')}</div>
+    <div className="flex flex-col gap-3 py-1 text-foreground">
+      <div className="rounded-lg border border-border border-l-2 border-l-primary/60 bg-surface px-3.5 py-2.5 text-xs leading-relaxed text-muted-foreground">
+        {t('intro')}
+      </div>
 
       <StatusSection t={t} state={runtime.state} onReload={runtime.reload} />
 
-      <SwitchRow
-        checked={view.enabled}
-        disabled={!writable || busy}
-        onChange={() => patchDraft(() => ({ enabled: !view.enabled }))}
-        label={t('enabled')}
-        hint={t('enabledDesc')}
-      />
+      <SectionCard title={t('sectionBasics')}>
+        <SwitchRow
+          checked={view.enabled}
+          disabled={!writable || busy}
+          onChange={() => patchDraft(() => ({ enabled: !view.enabled }))}
+          label={t('enabled')}
+          hint={t('enabledDesc')}
+        />
+        <div className="h-px bg-border" />
+        <NumberRow
+          label={t('maxRetries')}
+          hint={t('maxRetriesHint')}
+          value={view.maxRetries}
+          disabled={!writable || busy}
+          onChange={(n) => patchDraft(() => ({ maxRetries: n }))}
+        />
+      </SectionCard>
 
       <QueueSection
         t={t}
@@ -318,63 +352,60 @@ function FallbackCardPage(props: FallbackCardProps): React.ReactElement {
         onSearch={setSearch}
       />
 
-      <NumberRow
-        label={t('maxRetries')}
-        hint={t('maxRetriesHint')}
-        value={view.maxRetries}
-        disabled={!writable || busy}
-        onChange={(n) => patchDraft(() => ({ maxRetries: n }))}
-      />
+      <SectionCard title={t('sectionCooldown')}>
+        <SwitchRow
+          checked={view.cooldownEnabled}
+          disabled={!writable || busy}
+          onChange={() =>
+            patchDraft(() => ({ cooldownEnabled: !view.cooldownEnabled }))
+          }
+          label={t('cooldownEnabled')}
+          hint={t('cooldownEnabledHint')}
+        />
+        <div className="h-px bg-border" />
+        <NumberRow
+          label={t('cooldownMs')}
+          hint={t('cooldownMsHint')}
+          value={view.cooldownMs}
+          disabled={!writable || busy}
+          onChange={(n) => patchDraft(() => ({ cooldownMs: n }))}
+        />
+        <div className="h-px bg-border" />
+        <SwitchRow
+          checked={view.cooldownBreakerEnabled}
+          disabled={!writable || busy}
+          onChange={() =>
+            patchDraft(() => ({
+              cooldownBreakerEnabled: !view.cooldownBreakerEnabled,
+            }))
+          }
+          label={t('cooldownBreaker')}
+          hint={t('cooldownBreakerHint')}
+        />
 
-      <SwitchRow
-        checked={view.cooldownEnabled}
-        disabled={!writable || busy}
-        onChange={() =>
-          patchDraft(() => ({ cooldownEnabled: !view.cooldownEnabled }))
-        }
-        label={t('cooldownEnabled')}
-        hint={t('cooldownEnabledHint')}
-      />
+        {view.cooldownBreakerEnabled && (
+          <>
+            <div className="h-px bg-border" />
+            <NumberRow
+              label={t('cooldownBreakerCapMs')}
+              hint={t('cooldownBreakerCapMsHint')}
+              value={view.cooldownBreakerCapMs}
+              disabled={!writable || busy}
+              onChange={(n) => patchDraft(() => ({ cooldownBreakerCapMs: n }))}
+            />
 
-      <NumberRow
-        label={t('cooldownMs')}
-        hint={t('cooldownMsHint')}
-        value={view.cooldownMs}
-        disabled={!writable || busy}
-        onChange={(n) => patchDraft(() => ({ cooldownMs: n }))}
-      />
-
-      <SwitchRow
-        checked={view.cooldownBreakerEnabled}
-        disabled={!writable || busy}
-        onChange={() =>
-          patchDraft(() => ({
-            cooldownBreakerEnabled: !view.cooldownBreakerEnabled,
-          }))
-        }
-        label={t('cooldownBreaker')}
-        hint={t('cooldownBreakerHint')}
-      />
-
-      {view.cooldownBreakerEnabled && (
-        <>
-          <NumberRow
-            label={t('cooldownBreakerCapMs')}
-            hint={t('cooldownBreakerCapMsHint')}
-            value={view.cooldownBreakerCapMs}
-            disabled={!writable || busy}
-            onChange={(n) => patchDraft(() => ({ cooldownBreakerCapMs: n }))}
-          />
-
-          <NumberRow
-            label={t('cooldownStabilizationMs')}
-            hint={t('cooldownStabilizationMsHint')}
-            value={view.cooldownStabilizationMs}
-            disabled={!writable || busy}
-            onChange={(n) => patchDraft(() => ({ cooldownStabilizationMs: n }))}
-          />
-        </>
-      )}
+            <NumberRow
+              label={t('cooldownStabilizationMs')}
+              hint={t('cooldownStabilizationMsHint')}
+              value={view.cooldownStabilizationMs}
+              disabled={!writable || busy}
+              onChange={(n) =>
+                patchDraft(() => ({ cooldownStabilizationMs: n }))
+              }
+            />
+          </>
+        )}
+      </SectionCard>
 
       <TimeWindowSection
         t={t}
@@ -387,9 +418,40 @@ function FallbackCardPage(props: FallbackCardProps): React.ReactElement {
         onRulesChange={changeTimeWindowRules}
       />
 
-      <div className="flex items-center justify-between gap-3">
-        <div className="text-[13px] text-muted-foreground">{statusText}</div>
-        <div className="flex gap-2">
+      <GroupsSection
+        t={t}
+        groups={view.groups}
+        catalog={catalogSnapshot}
+        writable={writable}
+        busy={busy}
+        invalid={!groupsValid(view.groups)}
+        onChange={changeGroups}
+      />
+
+      <div className="sticky bottom-0 z-10 -mx-1 flex items-center justify-between gap-3 rounded-lg border border-border bg-background px-3 py-2.5 shadow-sm">
+        <div
+          className={cn(
+            'flex min-w-0 items-center gap-2 text-xs',
+            error ? 'text-destructive' : 'text-muted-foreground',
+          )}
+        >
+          {statusText ? (
+            <span
+              className={cn(
+                'inline-block h-1.5 w-1.5 shrink-0 rounded-full',
+                error
+                  ? 'bg-destructive'
+                  : busy
+                    ? 'animate-pulse bg-primary'
+                    : dirty
+                      ? 'bg-primary'
+                      : 'bg-muted-foreground',
+              )}
+            />
+          ) : null}
+          <span className="truncate">{statusText}</span>
+        </div>
+        <div className="flex shrink-0 gap-2">
           <Button variant="outline" disabled={!dirty || busy} onClick={discard}>
             {t('discard')}
           </Button>

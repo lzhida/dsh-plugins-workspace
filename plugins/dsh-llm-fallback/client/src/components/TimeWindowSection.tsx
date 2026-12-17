@@ -23,7 +23,7 @@ import {
 import type { TFn } from '../types.ts';
 import { Button } from './ui/button.tsx';
 import { Input } from './ui/input.tsx';
-import { SwitchRow } from './fields.tsx';
+import { SectionCard, SwitchRow } from './fields.tsx';
 
 /** 区块 props：状态全部来自 FallbackCard 的统一草稿流。 */
 export interface TimeWindowSectionProps {
@@ -79,7 +79,7 @@ export function TimeWindowSection(
   }
 
   return (
-    <div className="flex flex-col gap-2">
+    <SectionCard title={t('sectionTimeWindow')} testId="time-window-section">
       <SwitchRow
         checked={enabled}
         disabled={locked}
@@ -88,20 +88,22 @@ export function TimeWindowSection(
         hint={t('timeWindowEnabledHint')}
       />
       {enabled ? (
-        <div className="flex flex-col gap-2 rounded-md border border-border-l2 p-2">
-          <div className="text-xs text-muted-foreground">
+        <div className="flex flex-col gap-2.5 rounded-md border border-border bg-background p-2.5">
+          <div className="text-xs leading-relaxed text-muted-foreground">
             {t('timeWindowRulesHint')}
           </div>
           {rules.length === 0 ? (
-            <div className="text-xs text-muted-foreground">{t('twEmpty')}</div>
+            <div className="rounded-md border border-dashed border-border px-3 py-3 text-center text-xs text-muted-foreground">
+              {t('twEmpty')}
+            </div>
           ) : (
             rules.map((rule, ri) => (
               <div
                 key={ri}
-                className="flex flex-col gap-1.5 rounded-md border border-border-l2 p-2"
+                className="flex flex-col gap-2 rounded-md border border-border-l2 bg-surface p-2.5"
               >
-                <div className="flex items-center gap-1.5">
-                  <span className="shrink-0 text-xs text-muted-foreground">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="shrink-0 text-xs font-medium text-muted-foreground">
                     {t('twMatchLabel')}
                   </span>
                   <Input
@@ -109,7 +111,7 @@ export function TimeWindowSection(
                     placeholder={t('twMatchPlaceholder')}
                     disabled={locked}
                     aria-label={`${t('twMatchLabel')} ${ri + 1}`}
-                    className="h-6 flex-1 text-xs"
+                    className="h-7 min-w-[120px] flex-1 text-xs"
                     onChange={(event) =>
                       edit(
                         patchRule(rules, ri, (r) => ({
@@ -119,39 +121,44 @@ export function TimeWindowSection(
                       )
                     }
                   />
-                  <Button
-                    size="sm"
-                    variant={rule.action === 'block' ? 'default' : 'outline'}
-                    disabled={locked}
-                    onClick={() =>
-                      edit(
-                        patchRule(rules, ri, (r) => ({
-                          ...r,
-                          action: 'block',
-                        })),
-                      )
-                    }
-                  >
-                    {t('twActionBlock')}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant={rule.action === 'prefer' ? 'default' : 'outline'}
-                    disabled={locked}
-                    onClick={() =>
-                      edit(
-                        patchRule(rules, ri, (r) => ({
-                          ...r,
-                          action: 'prefer',
-                        })),
-                      )
-                    }
-                  >
-                    {t('twActionPrefer')}
-                  </Button>
+                  <div className="flex shrink-0 items-center gap-0.5 rounded-md border border-border bg-background p-0.5">
+                    <Button
+                      size="sm"
+                      variant={rule.action === 'block' ? 'default' : 'ghost'}
+                      className="h-6 px-2.5 text-xs shadow-none"
+                      disabled={locked}
+                      onClick={() =>
+                        edit(
+                          patchRule(rules, ri, (r) => ({
+                            ...r,
+                            action: 'block',
+                          })),
+                        )
+                      }
+                    >
+                      {t('twActionBlock')}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant={rule.action === 'prefer' ? 'default' : 'ghost'}
+                      className="h-6 px-2.5 text-xs shadow-none"
+                      disabled={locked}
+                      onClick={() =>
+                        edit(
+                          patchRule(rules, ri, (r) => ({
+                            ...r,
+                            action: 'prefer',
+                          })),
+                        )
+                      }
+                    >
+                      {t('twActionPrefer')}
+                    </Button>
+                  </div>
                   <Button
                     size="icon"
                     variant="ghost"
+                    className="hover:text-destructive"
                     disabled={locked}
                     aria-label={t('twRemoveRule')}
                     title={t('twRemoveRule')}
@@ -161,13 +168,16 @@ export function TimeWindowSection(
                   </Button>
                 </div>
                 {rule.windows.map((w, wi) => (
-                  <div key={wi} className="flex items-center gap-1.5 pl-4">
+                  <div
+                    key={wi}
+                    className="flex flex-wrap items-center gap-1.5 pl-0.5"
+                  >
                     <Input
                       type="time"
                       value={w.start}
                       disabled={locked}
                       aria-label={`${t('twWindowStart')} ${ri + 1}-${wi + 1}`}
-                      className="h-6 w-[104px] text-xs"
+                      className="h-7 w-[108px] text-xs tabular-nums"
                       onChange={(event) =>
                         edit(
                           patchRule(rules, ri, (r) => ({
@@ -187,7 +197,7 @@ export function TimeWindowSection(
                       value={w.end}
                       disabled={locked}
                       aria-label={`${t('twWindowEnd')} ${ri + 1}-${wi + 1}`}
-                      className="h-6 w-[104px] text-xs"
+                      className="h-7 w-[108px] text-xs tabular-nums"
                       onChange={(event) =>
                         edit(
                           patchRule(rules, ri, (r) => ({
@@ -204,6 +214,7 @@ export function TimeWindowSection(
                     <Button
                       size="icon"
                       variant="ghost"
+                      className="hover:text-destructive"
                       disabled={locked}
                       aria-label={t('twRemoveWindow')}
                       title={t('twRemoveWindow')}
@@ -223,7 +234,8 @@ export function TimeWindowSection(
                 <div>
                   <Button
                     size="sm"
-                    variant="outline"
+                    variant="ghost"
+                    className="-ml-1.5 h-6 px-2 text-xs text-muted-foreground hover:text-foreground"
                     disabled={locked}
                     onClick={() =>
                       edit(
@@ -243,10 +255,11 @@ export function TimeWindowSection(
               </div>
             ))
           )}
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <Button
               size="sm"
               variant="outline"
+              className="h-7 px-2.5 text-xs"
               disabled={locked}
               onClick={() =>
                 edit([
@@ -263,7 +276,8 @@ export function TimeWindowSection(
             </Button>
             <Button
               size="sm"
-              variant="outline"
+              variant="ghost"
+              className="h-7 px-2.5 text-xs text-muted-foreground"
               disabled={locked}
               title={t('twPresetHint')}
               onClick={() => edit(presetRules())}
@@ -276,6 +290,6 @@ export function TimeWindowSection(
       {invalid ? (
         <div className="text-xs text-destructive">{t('twInvalid')}</div>
       ) : null}
-    </div>
+    </SectionCard>
   );
 }
