@@ -232,7 +232,7 @@ function setDescription<F extends { description(text: string): F }>(
  * 不触发切换;0.3.2 起修正,并对存量用户配置做旧码→新码的并集别名
  * (见 RETRYABLE_CODE_ALIASES)。0.4.1 补入 `UNSUPPORTED_REASONING_EFFORT`。
  * 0.6.0 补入 `UNKNOWN_MODEL`(失效候选兜底)。0.7.0 补入 `HTTP_408`
- * (网关请求超时)。0.7.1 补入 `NO_ADAPTER`(失效 provider 兜底,
+ * (网关请求超时)。0.7.0 补入 `NO_ADAPTER`(失效 provider 兜底,
  * 与 UNKNOWN_MODEL 同理)。
  */
 export const DEFAULT_RETRYABLE_CODES: readonly string[] = [
