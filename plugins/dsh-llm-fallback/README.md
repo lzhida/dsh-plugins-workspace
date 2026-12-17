@@ -7,6 +7,8 @@ dsh 的模型路由组插件：把多个 `provider/model` 按顺序组成一个*
 
 > **0.7.0 破坏性变更**：旧回退链（`fallbackChains` / `roleChains` / `perTurn` / `maxRetries` / `baseDelayMs` / `maxDelayMs` / `timeWindowEnabled` / `timeWindowRules`）已整体移除，**路由组是唯一回退机制**。存量配置里的残留键被宽松解析自然忽略，无需迁移；`groups` 配置不受影响。
 
+> **0.7.1**：`NO_ADAPTER`（成员 provider 被删除/改名、或指向运行期被删除的组名）纳入默认可重试码，失效成员照常切下一成员；`retryableCodes` 已自定义的用户不受影响（见[失败码白名单](#失败码白名单)）。
+
 ## 目录
 
 - [特性](#特性)
@@ -255,7 +257,7 @@ dsh plugin add github:lzhida/dsh-plugins-workspace#main\&path:plugins/dsh-llm-fa
 
 ## 失败码白名单
 
-插件按 `LlmFailure.code` 白名单与唯一一个结构化 `status` 判定（`status === 408` 网关请求超时）路由（宿主约定：route on code, never parse message——**切换路由**绝不解析 message；唯一例外是记冷却时的配额感知，message 解析只影响冷却时长、不影响路由）。默认白名单是宿主官方重试码（`EMPTY_RESPONSE / RATE_LIMIT / SERVER / TIMEOUT / TRANSPORT`）的超集——多出配额与上下文类；另含两类确定性失败：`UNSUPPORTED_REASONING_EFFORT`（模型不支持所请求的 reasoning effort）与 `UNKNOWN_MODEL`（成员模型已从 provider 配置中删除或 id 变更）。
+插件按 `LlmFailure.code` 白名单与唯一一个结构化 `status` 判定（`status === 408` 网关请求超时）路由（宿主约定：route on code, never parse message——**切换路由**绝不解析 message；唯一例外是记冷却时的配额感知，message 解析只影响冷却时长、不影响路由）。默认白名单是宿主官方重试码（`EMPTY_RESPONSE / RATE_LIMIT / SERVER / TIMEOUT / TRANSPORT`）的超集——多出配额与上下文类；另含三类确定性失败：`UNSUPPORTED_REASONING_EFFORT`（模型不支持所请求的 reasoning effort）、`UNKNOWN_MODEL`（成员模型已从 provider 配置中删除或 id 变更）与 `NO_ADAPTER`（成员 provider 已被删除/改名，或成员指向运行期被删除的组名——0.7.1 起纳入）。
 
 | 失败场景                                         | 宿主 `code`                                                                                               | 默认可切换                                               |
 | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
@@ -268,6 +270,7 @@ dsh plugin add github:lzhida/dsh-plugins-workspace#main\&path:plugins/dsh-llm-fa
 | 流空闲 / 请求超时                                | `TIMEOUT`                                                                                                 | ✅                                                       |
 | 模型不支持所请求的 reasoning effort              | `UNSUPPORTED_REASONING_EFFORT`                                                                            | ✅ 切可能支持的成员                                      |
 | 成员模型已从 provider 配置删除 / id 变更         | `UNKNOWN_MODEL`                                                                                           | ✅ 切下一成员                                            |
+| 成员 provider 被删除 / 改名，或指向已删除的组名  | `NO_ADAPTER`（`no adapter registered for provider "X"`）                                                  | ✅ 切下一成员（0.7.1 起）                                |
 | 网关 408 请求超时（deepseek 路由）               | `HTTP_408`；网关响应体透传 `invalid_request_error` type 时为 `INVALID_REQUEST`（两形态均带 `status=408`） | ✅ 默认白名单 + `status=408` 结构化判定双通道            |
 | 网关 408 请求超时（pi-ai 路由）                  | `INVALID_REQUEST`（宿主纯文本分类，不透传 `status`）                                                      | ❌ 无 `status` 可判，插件侧无解，[见故障排查](#故障排查) |
 | 鉴权 / 请求构造 / 凭据错误                       | `AUTH` / `INVALID_REQUEST` / `INVALID_CREDENTIAL`                                                         | ❌ 换模型无解，立即上抛                                  |

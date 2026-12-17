@@ -423,10 +423,13 @@ describe('resolveConfig', () => {
     // 旧错码不应再出现在默认白名单
     expect(c.retryableCodes.has('NETWORK')).toBe(false);
     expect(c.retryableCodes.has('SERVER_ERROR')).toBe(false);
-    // 防过切:换模型也无解的失败码保持白名单外
+    // 防过切:换模型也无解的失败码保持白名单外(INVALID_REQUEST 覆盖真
+    // 400 参数错误;PI_AI_ERROR 是 pi-ai 异质兜底码:pending/deferred/
+    // 未分类网关错误混在一起,route-on-code 下不能整体放行)
     expect(c.retryableCodes.has('AUTH')).toBe(false);
     expect(c.retryableCodes.has('INVALID_REQUEST')).toBe(false);
     expect(c.retryableCodes.has('INVALID_CREDENTIAL')).toBe(false);
+    expect(c.retryableCodes.has('PI_AI_ERROR')).toBe(false);
   });
 
   it('旧码别名:自定义白名单含 NETWORK / SERVER_ERROR 时并集补入 TRANSPORT / SERVER', () => {
@@ -660,6 +663,20 @@ describe('isFailureRetryable', () => {
           'UNKNOWN_MODEL',
           'pi-ai provider "my-gw" has no configured model "old-model"',
         ),
+        new Set(DEFAULT_RETRYABLE_CODES),
+      ),
+    ).toBe(true);
+  });
+
+  it('默认码表命中 NO_ADAPTER(失效候选:provider 被删除/改名/组名被删)', () => {
+    // 回归:宿主 dsh-llm 对未注册 provider 的请求构建期抛此码
+    // (`no adapter registered for provider "X"`)——组内成员指向已删除/
+    // 改名的 provider,或指向运行期被删除的组名时必然命中。与
+    // UNKNOWN_MODEL 同构的确定性成员失效:同 provider 重试必复现,切
+    // 下一成员是唯一有意义的恢复路径;不含它则整组在失效成员上中断。
+    expect(
+      isFailureRetryable(
+        stubFailure('NO_ADAPTER', 'no adapter registered for provider "my-gw"'),
         new Set(DEFAULT_RETRYABLE_CODES),
       ),
     ).toBe(true);

@@ -211,6 +211,14 @@ function setDescription<F extends { description(text: string): F }>(
  *   状态/消息分类为 INVALID_REQUEST(400)或 PI_AI_ERROR(404),不在此
  *   白名单——INVALID_REQUEST 太宽泛(真 400 参数错误会被无意义切换),
  *   该场景由客户端失效标记 + 显式保存剔除兜底。
+ * - `NO_ADAPTER`——宿主对未注册 provider 的请求构建期抛出(`no adapter
+ *   registered for provider "X"`,dsh-llm src/index.ts):组内成员指向已
+ *   删除/改名的 provider,或指向运行期被删除的组名(配置期的自嵌套校验
+ *   只挡装载,拦不住运行期变更)。与 UNKNOWN_MODEL 完全同构的确定性成员
+ *   失效——同 provider 重试必然复现,切到下一成员是唯一有意义的恢复
+ *   路径;不加它则该失败透传上游,整组在失效成员上中断。失效成员照常进
+ *   冷却并留痕(切换日志 / recent / 冷却面板),客户端失效标记 + 显式
+ *   保存剔除兜底不变。
  * - `HTTP_408`——网关请求超时(deepseek 路由收到 HTTP 408 且响应体无已知
  *   type 时的兜底码,failure 同时带 `status: 408`)。与 429 同属临时性
  *   失败:HTTP 408 的语义即"请求超时,可原样重发",同成员重试与切换都
@@ -224,7 +232,8 @@ function setDescription<F extends { description(text: string): F }>(
  * 不触发切换;0.3.2 起修正,并对存量用户配置做旧码→新码的并集别名
  * (见 RETRYABLE_CODE_ALIASES)。0.4.1 补入 `UNSUPPORTED_REASONING_EFFORT`。
  * 0.6.0 补入 `UNKNOWN_MODEL`(失效候选兜底)。0.7.0 补入 `HTTP_408`
- * (网关请求超时)。
+ * (网关请求超时)。0.7.1 补入 `NO_ADAPTER`(失效 provider 兜底,
+ * 与 UNKNOWN_MODEL 同理)。
  */
 export const DEFAULT_RETRYABLE_CODES: readonly string[] = [
   'RATE_LIMIT',
@@ -238,6 +247,7 @@ export const DEFAULT_RETRYABLE_CODES: readonly string[] = [
   'UNSUPPORTED_REASONING_EFFORT',
   'UNKNOWN_MODEL',
   'HTTP_408',
+  'NO_ADAPTER',
 ] as const;
 
 /**
