@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Context } from '@deepseek-ai/cordis';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -29,8 +29,8 @@ describe('observability(切换可观测性)', () => {
     });
   });
 
-  describe('bump 系列(按天×候选累加)', () => {
-    it('同一候选同日累加,不同候选/日期互不串扰', () => {
+  describe('bump 系列(按天×成员路由累加)', () => {
+    it('同一路由同日累加,不同路由/日期互不串扰', () => {
       const stats = emptyUsage();
       bumpAttempt(stats, '2026-11-19', 'a/x');
       bumpAttempt(stats, '2026-11-19', 'a/x');
@@ -142,7 +142,7 @@ describe('observability(切换可观测性)', () => {
   });
 
   describe('buildUsageSnapshot(面板快照)', () => {
-    it('候选按 switches+failures 降序,totals 为合计,零活动候选不出现', () => {
+    it('成员按 switches+failures 降序,totals 为合计,零活动成员不出现', () => {
       const stats = emptyUsage();
       bumpSwitch(stats, '2026-11-19', 'quiet/a');
       bumpSwitch(stats, '2026-11-19', 'busy/b');
@@ -151,7 +151,7 @@ describe('observability(切换可观测性)', () => {
       bumpSwitch(stats, '2026-11-19', 'busy/b');
       bumpSwitch(stats, '2026-11-19', 'mid/c');
       bumpFailure(stats, '2026-11-19', 'mid/c');
-      const snap = buildUsageSnapshot(stats, '2026-11-19', [], 0);
+      const snap = buildUsageSnapshot(stats, '2026-11-19', []);
       expect(snap.day).toBe('2026-11-19');
       expect(snap.candidates.map((c) => c.route)).toEqual([
         'busy/b',
@@ -164,11 +164,10 @@ describe('observability(切换可观测性)', () => {
         cooldownMarks: 0,
         switches: 4,
       });
-      expect(snap.incidents).toBe(0);
     });
 
     it('空表给出零值快照;recent 按传入顺序截断到 MAX_RECENT', () => {
-      const snap = buildUsageSnapshot(emptyUsage(), '2026-11-19', [], 2);
+      const snap = buildUsageSnapshot(emptyUsage(), '2026-11-19', []);
       expect(snap.totals).toEqual({
         attempts: 0,
         failures: 0,
@@ -176,62 +175,204 @@ describe('observability(切换可观测性)', () => {
         switches: 0,
       });
       expect(snap.candidates).toEqual([]);
-      expect(snap.incidents).toBe(2);
+      expect(snap.recent).toEqual([]);
       const recent = Array.from({ length: MAX_RECENT + 5 }, (_, i) => ({
         at: i,
+        group: 'g',
         from: 'a',
         to: 'b',
         reason: 'RATE_LIMIT',
       }));
       expect(
-        buildUsageSnapshot(emptyUsage(), '2026-11-19', recent, 0).recent,
+        buildUsageSnapshot(emptyUsage(), '2026-11-19', recent).recent,
       ).toHaveLength(MAX_RECENT);
     });
   });
 });
 
-// ── apply 集成:守卫(旧装配)两分支 + 状态路由 ─────────────────────────
+// ── apply 集成:路由组接线 + 状态路由 ─────────────────────────────────
 
-/** 集成用 agent 假体(带官方 model 面,select 同步更新 current)。 */
-function obsAgent(
-  initial: { provider: string; model: string } = {
-    provider: 'deepseek',
-    model: 'x',
-  },
-): {
-  agent: {
-    session: {
-      id: string;
-      append: (type: string, data: Record<string, unknown>) => void;
-    };
-    model: {
-      current: () => { provider: string; model: string } | undefined;
-      select: (sel: { provider: string; model: string }) => void;
-    };
-  };
-  selections: Array<{ provider: string; model: string }>;
-} {
-  const selections: Array<{ provider: string; model: string }> = [];
-  let currentSelection: { provider: string; model: string } | undefined =
-    initial;
-  const agent = {
-    session: {
-      id: 'sess-obs',
-      append: (): void => {},
-    },
-    model: {
-      current: (): { provider: string; model: string } | undefined =>
-        currentSelection,
-      select(sel: { provider: string; model: string }): void {
-        selections.push({ ...sel });
-        currentSelection = { provider: sel.provider, model: sel.model };
-      },
-    },
-  };
-  return { agent, selections };
+/** 适配器注册记录(真实 registerAdapter 返回可 dispose 且带 replace 的句柄)。 */
+interface AdapterRegistration {
+  providers: string[];
+  adapter: unknown;
 }
 
-describe('observability apply 集成(守卫 + 状态路由)', () => {
+/** 状态路由 payload 形状(只断言用到的字段)。 */
+interface StatusPayload {
+  ok: boolean;
+  value: {
+    day: string;
+    totals: {
+      attempts: number;
+      failures: number;
+      cooldownMarks: number;
+      switches: number;
+    };
+    candidates: Array<{ route: string }>;
+    recent: Array<{ group: string; from: string; to: string; reason: string }>;
+    cooldowns: Array<{ route: string; untilMs: number; source?: string }>;
+    groups: Array<{
+      name: string;
+      members: Array<{
+        provider: string;
+        model: string;
+        reasoningEffort?: string;
+        maxTokens?: number;
+        cooling: boolean;
+      }>;
+    }>;
+    groupRoutes: Array<{
+      sessionId: string;
+      group: string;
+      member: string;
+      switches: number;
+    }>;
+  };
+}
+
+type RouteHandler = (
+  req: { url?: string },
+  res: {
+    writeHead: (status: number, headers: Record<string, string>) => void;
+    end: (body?: string) => void;
+  },
+) => void;
+
+/** 状态路由假体:register 记录路由并返回注销函数。 */
+interface WebServerStub {
+  register(route: {
+    kind: string;
+    path: string;
+    handler: RouteHandler;
+  }): () => void;
+}
+
+/** 两成员测试组;prov-a/m1 由注入的 stream 假体决定成败。 */
+const GROUP_CONFIG = {
+  enabled: true,
+  groups: [
+    {
+      name: 'g-a',
+      description: '测试组',
+      members: [
+        { provider: 'prov-a', model: 'm1' },
+        {
+          provider: 'prov-b',
+          model: 'm2',
+          reasoningEffort: 'high',
+          maxTokens: 4096,
+        },
+      ],
+    },
+  ],
+};
+
+/** 立即抛可重试错误的嵌套流假体。 */
+function failingStream(): AsyncIterable<unknown> {
+  return {
+    [Symbol.asyncIterator]: () =>
+      // eslint-disable-next-line require-yield -- 假体语义就是「立即 throw」,无产出
+      (async function* () {
+        throw Object.assign(new Error('boom'), { code: 'RATE_LIMIT' });
+      })(),
+  };
+}
+
+/** 立即产出内容块并正常 finish 的嵌套流假体。 */
+function okStream(): AsyncIterable<unknown> {
+  return {
+    async *[Symbol.asyncIterator]() {
+      yield { type: 'block-start', index: 0 };
+      yield { type: 'text-delta', delta: 'ok' };
+      yield { type: 'finish', reason: { kind: 'stop' } };
+    },
+  };
+}
+
+/** 最小 ctx 假体:记录 effect cleanup / section / 事件 / 路由 / 适配器。 */
+function stubCtx(options: {
+  stream: (opt: unknown) => AsyncIterable<unknown>;
+}): {
+  ctx: Context;
+  cleanups: Array<() => void>;
+  sections: unknown[];
+  listeners: Array<{ event: string; listener: () => void }>;
+  emits: Array<[string, unknown]>;
+  routes: Array<{ kind: string; path: string; handler: RouteHandler }>;
+  adapters: AdapterRegistration[];
+} {
+  const cleanups: Array<() => void> = [];
+  const sections: unknown[] = [];
+  const listeners: Array<{ event: string; listener: () => void }> = [];
+  const emits: Array<[string, unknown]> = [];
+  const routes: Array<{ kind: string; path: string; handler: RouteHandler }> =
+    [];
+  const adapters: AdapterRegistration[] = [];
+  const ctx = {
+    effect(fn: () => (() => void) | void): void {
+      const cleanup = fn();
+      if (typeof cleanup === 'function') cleanups.push(cleanup);
+    },
+    systemPrompt: {
+      section(content: unknown): () => void {
+        sections.push(content);
+        return () => {};
+      },
+    },
+    on(event: string, listener: () => void): () => void {
+      listeners.push({ event, listener });
+      return () => {};
+    },
+    emit(event: string, arg: unknown): void {
+      emits.push([event, arg]);
+    },
+    inject(
+      _deps: readonly string[],
+      cb: (sub: { webServer: WebServerStub }) => void,
+    ): void {
+      cb({
+        webServer: {
+          register(route: {
+            kind: string;
+            path: string;
+            handler: RouteHandler;
+          }): () => void {
+            routes.push(route);
+            return () => {};
+          },
+        },
+      });
+    },
+    llm: {
+      registerAdapter(
+        providers: readonly string[],
+        adapter: unknown,
+      ): { (): void; replace: (next: readonly string[]) => void } {
+        const registration: AdapterRegistration = {
+          providers: [...providers],
+          adapter,
+        };
+        adapters.push(registration);
+        const handle = (): void => {};
+        handle.replace = (next: readonly string[]): void => {
+          registration.providers = [...next];
+        };
+        return handle;
+      },
+      resolveModelInfo(
+        provider: string,
+        model: string,
+      ): { provider: string; id: string; name: string } {
+        return { provider, id: model, name: model };
+      },
+      stream: options.stream,
+    },
+  } as unknown as Context;
+  return { ctx, cleanups, sections, listeners, emits, routes, adapters };
+}
+
+describe('observability apply 集成(路由组接线 + 状态路由)', () => {
   let homeDir: string;
   const realHome = process.env.DSH_HOME;
 
@@ -248,324 +389,180 @@ describe('observability apply 集成(守卫 + 状态路由)', () => {
     if (realHome === undefined) delete process.env.DSH_HOME;
     else process.env.DSH_HOME = realHome;
     rmSync(homeDir, { recursive: true, force: true });
-    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
-  /** 带可注入 webServer 的 ctx 假体;register 记录路由并返回 dispose。 */
-  function setupObs(config: Record<string, unknown> = {}): {
-    req: unknown;
-    err: unknown;
-    routes: Array<{
-      path: string;
-      handler: (
-        req: { url?: string },
-        res: {
-          writeHead: (status: number, headers: Record<string, string>) => void;
-          end: (body?: string) => void;
-        },
-      ) => Promise<void>;
-    }>;
-  } {
-    const listeners: Array<{ event: string; listener: unknown }> = [];
-    const routes: Array<{
-      path: string;
-      handler: (
-        req: { url?: string },
-        res: {
-          writeHead: (status: number, headers: Record<string, string>) => void;
-          end: (body?: string) => void;
-        },
-      ) => Promise<void>;
-    }> = [];
-    const ctx = {
-      effect(fn: () => unknown): void {
-        fn();
-      },
-      systemPrompt: {
-        section(): () => void {
-          return () => {};
+  /** 调用注册的状态路由 handler 并解析 JSON envelope。 */
+  function readStatus(routes: Array<{ handler: RouteHandler }>): StatusPayload {
+    expect(routes).toHaveLength(1);
+    let body = '';
+    routes[0]?.handler(
+      { url: '/dsh-llm-fallback/status' },
+      {
+        writeHead: (): void => {},
+        end: (text?: string): void => {
+          body = text ?? '';
         },
       },
-      on(event: string, listener: unknown): () => boolean {
-        listeners.push({ event, listener });
-        return () => true;
-      },
-      emit(): void {},
-      inject(names: readonly string[], cb: (sub: unknown) => void): void {
-        if (!names.includes('webServer')) return;
-        cb({
-          webServer: {
-            register(route: {
-              path: string;
-              handler: (typeof routes)[number]['handler'];
-            }): () => void {
-              routes.push(route);
-              return () => {};
-            },
-          },
-        });
-      },
-    } as unknown as Context;
-    apply(ctx, {
-      fallbackChains: ['openai/a', 'anthropic/b'],
-      baseDelayMs: 0,
-      maxDelayMs: 0,
-      ...config,
-    });
-    return {
-      req: listeners.find((l) => l.event === 'agent/request')?.listener,
-      err: listeners.find((l) => l.event === 'agent/request-error')?.listener,
-      routes,
-    };
+    );
+    return JSON.parse(body) as StatusPayload;
   }
 
-  const sig = (): AbortSignal => new AbortController().signal;
-  const stepReq = (turn: number, step: number): Record<string, unknown> => ({
-    turn,
-    step,
-    signal: sig(),
-  });
-  const stepErr = (turn: number, step: number): Record<string, unknown> => ({
-    turn,
-    step,
-    provider: 'deepseek',
-    failure: { code: 'RATE_LIMIT', message: 'rate limited' },
-    signal: sig(),
-  });
-  const call = (
-    listener: unknown,
-    payload: unknown,
-    seed: { provider: string; model: string } = {
-      provider: 'deepseek',
-      model: 'x',
-    },
-  ): Promise<unknown> =>
-    (listener as (p: unknown, n: () => Promise<unknown>) => Promise<unknown>)(
-      payload,
-      async () => ({ ...seed }),
+  it('配置路由组后注册组适配器并广播 models-updated;disabled 时不注册', () => {
+    const enabled = stubCtx({ stream: okStream });
+    apply(enabled.ctx, GROUP_CONFIG);
+    expect(enabled.sections).toHaveLength(1);
+    expect(enabled.adapters).toHaveLength(1);
+    expect(enabled.adapters[0]?.providers).toEqual(['g-a']);
+    // 注册即广播:模型目录刷新以出现组 provider + badge。
+    expect(enabled.emits).toContainEqual(['llm/models-updated', 'g-a']);
+    expect(enabled.listeners.map((l) => l.event)).toContain(
+      'loader/volatile-update',
     );
+    // 状态路由已挂(webServer inject 回调同步执行)。
+    expect(enabled.routes).toHaveLength(1);
+    expect(enabled.routes[0]?.path).toBe('/dsh-llm-fallback');
 
-  it('守卫生效分支:切换后下一 step selection 已更新 → 不告警', async () => {
-    vi.useFakeTimers();
-    const { req, err, routes } = setupObs();
-    const { agent, selections } = obsAgent();
-    await call(req, { ...stepReq(1, 1), agent });
-    await call(err, { ...stepErr(1, 1), agent });
-    // 正向断言:切换确实发生(经 agent.model.select 写入一次)。
-    expect(selections).toEqual([{ provider: 'openai', model: 'a' }]);
-    // 官方 select 已持久化新候选(current=openai/a),下一 step seed 一致。
-    await call(
-      req,
-      { ...stepReq(2, 1), agent },
-      { provider: 'openai', model: 'a' },
-    );
-    const warn = vi.mocked(console.warn).mock.calls.map((c) => String(c[0]));
-    expect(warn.some((line) => line.includes('guard:'))).toBe(false);
-    // 事故计数保持 0(经状态路由确认)。
-    const calls: { status?: number; body?: string } = {};
-    await routes[0].handler(
-      { url: '/dsh-llm-fallback/status' },
-      {
-        writeHead(s: number) {
-          calls.status = s;
-        },
-        end(b?: string) {
-          calls.body = b;
-        },
-      },
-    );
-    const payload = JSON.parse(calls.body ?? '{}') as {
-      value: { incidents: number };
-    };
-    expect(payload.value.incidents).toBe(0);
+    const disabled = stubCtx({ stream: okStream });
+    apply(disabled.ctx, { ...GROUP_CONFIG, enabled: false });
+    expect(disabled.adapters).toHaveLength(0);
+    expect(disabled.sections).toHaveLength(1);
+    expect(disabled.routes).toHaveLength(1);
   });
 
-  it('同 step 官方 retry 重入不消费守卫期望:不告警且期望保留到新 step', async () => {
-    vi.useFakeTimers();
-    const { req, err, routes } = setupObs();
-    const { agent } = obsAgent();
-    await call(req, { ...stepReq(1, 1), agent });
-    await call(err, { ...stepErr(1, 1), agent });
-    // 宿主 loop 同 step retry:重发请求再次触发 agent/request(turn/step
-    // 不变,state 还是切换当 step 的旧快照)——此刻绝不能消费期望。
-    await call(
-      req,
-      { ...stepReq(1, 1), agent },
-      { provider: 'deepseek', model: 'x' },
-    );
-    const warnAfterRetry = vi
-      .mocked(console.warn)
-      .mock.calls.map((c) => String(c[0]));
-    expect(warnAfterRetry.some((line) => line.includes('guard:'))).toBe(false);
-    // 期望仍在(未被同 step 重入消费)。
-    const calls: { status?: number; body?: string } = {};
-    const readStatus = async (): Promise<{
-      incidents: number;
-      guardExpectedCount: number;
-    }> => {
-      await routes[0].handler(
-        { url: '/dsh-llm-fallback/status' },
-        {
-          writeHead(s: number) {
-            calls.status = s;
-          },
-          end(b?: string) {
-            calls.body = b;
-          },
-        },
-      );
-      return (
-        JSON.parse(calls.body ?? '{}') as {
-          value: { incidents: number; guardExpectedCount: number };
-        }
-      ).value;
-    };
-    expect((await readStatus()).guardExpectedCount).toBe(1);
-    // 新 step 首请求才消费:selection 已是切换目标 → 校验通过,期望清空。
-    await call(
-      req,
-      { ...stepReq(2, 1), agent },
-      { provider: 'openai', model: 'a' },
-    );
-    const value = await readStatus();
-    expect(value.guardExpectedCount).toBe(0);
-    expect(value.incidents).toBe(0);
-  });
-
-  it('守卫未生效分支:切换后下一 step selection 仍旧 → 告警并计入事故', async () => {
-    vi.useFakeTimers();
-    const { req, err, routes } = setupObs();
-    const { agent } = obsAgent();
-    await call(req, { ...stepReq(1, 1), agent });
-    await call(err, { ...stepErr(1, 1), agent });
-    // 模拟旧装配/持久化失败:下一 step selection 被打回旧模型。
-    agent.model.select({ provider: 'deepseek', model: 'x' });
-    await call(
-      req,
-      { ...stepReq(2, 1), agent },
-      { provider: 'deepseek', model: 'x' },
-    );
-    const warn = vi.mocked(console.warn).mock.calls.map((c) => String(c[0]));
-    expect(warn.some((line) => line.includes('guard:'))).toBe(true);
-    // 状态路由把事故计数暴露出来。
-    const status = routes[0];
-    expect(status.path).toBe('/dsh-llm-fallback');
-    const calls: { status?: number; body?: string } = {};
-    await status.handler(
-      { url: '/dsh-llm-fallback/status' },
-      {
-        writeHead(s: number) {
-          calls.status = s;
-        },
-        end(b?: string) {
-          calls.body = b;
-        },
-      },
-    );
-    const payload = JSON.parse(calls.body ?? '{}') as {
-      ok: boolean;
-      value: {
-        incidents: number;
-        guardExpectedCount: number;
-        sessions: unknown[];
-      };
-    };
-    expect(calls.status).toBe(200);
+  it('状态路由 payload:组视图带成员级 maxTokens/reasoningEffort,未冷却时 cooling=false', () => {
+    const h = stubCtx({ stream: okStream });
+    apply(h.ctx, GROUP_CONFIG);
+    const payload = readStatus(h.routes);
     expect(payload.ok).toBe(true);
-    expect(payload.value.incidents).toBe(1);
-    // 守卫期望是 one-shot:下一 step 比对后即消费删除,路由里应为空。
-    expect(payload.value.guardExpectedCount).toBe(0);
-    expect(Array.isArray(payload.value.sessions)).toBe(true);
-  });
-
-  it('状态路由:非 /status 路径返回 404 envelope', async () => {
-    const { routes } = setupObs();
-    const calls: { status?: number; body?: string } = {};
-    await routes[0].handler(
-      { url: '/dsh-llm-fallback/nope' },
-      {
-        writeHead(s: number) {
-          calls.status = s;
-        },
-        end(b?: string) {
-          calls.body = b;
-        },
-      },
-    );
-    expect(calls.status).toBe(404);
-    const payload = JSON.parse(calls.body ?? '{}') as {
-      ok: boolean;
-      error: { code: string };
-    };
-    expect(payload.ok).toBe(false);
-    expect(payload.error.code).toBe('NOT_FOUND');
-  });
-
-  it('状态路由暴露路由组配置摘要(含成员冷却标记)与 groupRoutes 视图', async () => {
-    const { routes } = setupObs({
-      groups: [
-        {
-          name: 'main',
-          displayName: '主力',
-          description: '默认组',
-          members: [
-            { provider: 'openai', model: 'a', reasoningEffort: 'high' },
-            { provider: 'anthropic', model: 'b' },
-          ],
-        },
-      ],
+    expect(typeof payload.value.day).toBe('string');
+    expect(payload.value.totals).toEqual({
+      attempts: 0,
+      failures: 0,
+      cooldownMarks: 0,
+      switches: 0,
     });
-    const calls: { status?: number; body?: string } = {};
-    await routes[0].handler(
-      { url: '/dsh-llm-fallback/status' },
+    expect(payload.value.cooldowns).toEqual([]);
+    expect(payload.value.groupRoutes).toEqual([]);
+    const group = payload.value.groups[0];
+    expect(group?.name).toBe('g-a');
+    expect(group?.members[0]).toEqual({
+      provider: 'prov-a',
+      model: 'm1',
+      cooling: false,
+    });
+    expect(group?.members[1]?.maxTokens).toBe(4096);
+    expect(group?.members[1]?.reasoningEffort).toBe('high');
+    expect(group?.members[1]?.cooling).toBe(false);
+  });
+
+  it('非 /status 路径返回 404 envelope', () => {
+    const h = stubCtx({ stream: okStream });
+    apply(h.ctx, GROUP_CONFIG);
+    let status = 0;
+    let body = '';
+    h.routes[0]?.handler(
+      { url: '/dsh-llm-fallback/other' },
       {
-        writeHead(s: number) {
-          calls.status = s;
+        writeHead: (code: number): void => {
+          status = code;
         },
-        end(b?: string) {
-          calls.body = b;
+        end: (text?: string): void => {
+          body = text ?? '';
         },
       },
     );
-    expect(calls.status).toBe(200);
-    const payload = JSON.parse(calls.body ?? '{}') as {
-      ok: boolean;
-      value: {
-        groups: Array<{
-          name: string;
-          provider: string;
-          model: string;
-          displayName: string;
-          description?: string;
-          members: Array<{
-            provider: string;
-            model: string;
-            reasoningEffort?: string;
-            cooling: boolean;
-          }>;
-        }>;
-        groupRoutes: unknown[];
-      };
+    expect(status).toBe(404);
+    const parsed = JSON.parse(body) as { ok: boolean };
+    expect(parsed.ok).toBe(false);
+  });
+
+  it('嵌套成员失败 → 冷却标记进 payload(带来源);usage 计数与 groupRoutes 同步更新', async () => {
+    // 两成员都失败 → 适配器以 error finish 收尾,两个成员都进冷却表。
+    const h = stubCtx({ stream: failingStream });
+    apply(h.ctx, GROUP_CONFIG);
+    const adapter = h.adapters[0]?.adapter as {
+      stream: (options: Record<string, unknown>) => AsyncIterable<unknown>;
     };
-    expect(payload.value.groups).toEqual([
+    const chunks: Array<{ type: string }> = [];
+    for await (const chunk of adapter.stream({
+      provider: 'g-a',
+      model: 'g-a',
+      messages: [],
+      sessionId: 'sess-x',
+    })) {
+      chunks.push(chunk as { type: string });
+    }
+    const finish = chunks.at(-1);
+    expect(finish?.type).toBe('finish');
+    expect(
+      (finish as unknown as { reason: { kind: string } }).reason.kind,
+    ).toBe('error');
+
+    const payload = readStatus(h.routes);
+    // 两次成员尝试、两次失败,首成员冷却。
+    expect(payload.value.totals.attempts).toBe(2);
+    expect(payload.value.totals.failures).toBe(2);
+    expect(payload.value.totals.cooldownMarks).toBe(2);
+    expect(payload.value.totals.switches).toBe(1);
+    expect(payload.value.cooldowns).toHaveLength(2);
+    const first = payload.value.cooldowns.find((c) => c.route === 'prov-a/m1');
+    expect(first?.source).toBe('default');
+    expect(first?.untilMs).toBeGreaterThan(Date.now());
+    expect(
+      payload.value.groups[0]?.members[0]?.cooling,
+      '首成员刚被冷却标记,cooling 应为 true',
+    ).toBe(true);
+    // 失败请求不产生会话路由。
+    expect(payload.value.groupRoutes).toEqual([]);
+    // 切换事件进 recent。
+    expect(payload.value.recent[0]).toMatchObject({
+      group: 'g-a',
+      from: 'prov-a/m1',
+      to: 'prov-b/m2',
+      reason: 'RATE_LIMIT',
+      sessionId: 'sess-x',
+    });
+  });
+
+  it('嵌套成员成功 → groupRoutes 记录粘性服务成员;badge 依赖的目录刷新被广播', async () => {
+    const h = stubCtx({ stream: okStream });
+    apply(h.ctx, GROUP_CONFIG);
+    const adapter = h.adapters[0]?.adapter as {
+      stream: (options: Record<string, unknown>) => AsyncIterable<unknown>;
+    };
+    for await (const chunk of adapter.stream({
+      provider: 'g-a',
+      model: 'g-a',
+      messages: [],
+      sessionId: 'sess-y',
+    })) {
+      void chunk;
+      // 消费完毕即可
+    }
+    const payload = readStatus(h.routes);
+    expect(payload.value.totals.attempts).toBe(1);
+    expect(payload.value.totals.failures).toBe(0);
+    expect(payload.value.groupRoutes).toEqual([
       {
-        name: 'main',
-        provider: 'main',
-        model: 'main',
-        displayName: '主力',
-        description: '默认组',
-        members: [
-          {
-            provider: 'openai',
-            model: 'a',
-            reasoningEffort: 'high',
-            cooling: false,
-          },
-          { provider: 'anthropic', model: 'b', cooling: false },
-        ],
+        sessionId: 'sess-y',
+        group: 'g-a',
+        member: 'prov-a/m1',
+        at: expect.any(Number),
+        switches: 0,
       },
     ]);
-    expect(payload.value.groupRoutes).toEqual([]);
+    expect(payload.value.cooldowns).toEqual([]);
+  });
+
+  it('插件卸载时统计落盘到 DSH_HOME(重启可恢复)', () => {
+    const h = stubCtx({ stream: okStream });
+    apply(h.ctx, GROUP_CONFIG);
+    const file = join(homeDir, 'dsh-llm-fallback-usage.json');
+    expect(existsSync(file)).toBe(false);
+    for (const cleanup of h.cleanups) cleanup();
+    expect(existsSync(file)).toBe(true);
+    const loaded = loadUsageFile(file);
+    expect(loaded.version).toBe(1);
   });
 });

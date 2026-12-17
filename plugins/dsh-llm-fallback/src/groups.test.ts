@@ -993,7 +993,7 @@ describe('dsh-llm-fallback route groups · apply 接线', () => {
     expect(b.registered).toHaveLength(0);
   });
 
-  it('路由组 + 旧回退链共存 → 组适配器注册且旧链监听器也照常挂载', () => {
+  it('路由组与残留旧链配置共存 → 旧链配置被忽略,只挂配置同步监听器', () => {
     const { ctx, registered, listeners } = stubCtx();
     apply(ctx, {
       fallbackChains: ['deepseek/deepseek-chat'],
@@ -1001,17 +1001,13 @@ describe('dsh-llm-fallback route groups · apply 接线', () => {
     });
     expect(registered).toHaveLength(1);
     const events = listeners.map((l) => l.event);
-    expect(events).toContain('agent/request');
-    expect(events).toContain('agent/request-error');
-    expect(events).toContain('loader/volatile-update');
+    expect(events).toEqual(['loader/volatile-update']);
   });
 
-  it('仅路由组(旧链空)→ 不挂旧链请求监听器,但挂配置同步监听器', () => {
+  it('仅路由组(旧链空)→ 同样只挂配置同步监听器', () => {
     const { ctx, listeners } = stubCtx();
     apply(ctx, { groups: [rawGroup] });
-    const events = listeners.map((l) => l.event);
-    expect(events.filter((e) => e.startsWith('agent/'))).toHaveLength(0);
-    expect(events).toEqual(['loader/volatile-update']);
+    expect(listeners.map((l) => l.event)).toEqual(['loader/volatile-update']);
   });
 
   it('volatile 配置变更(热更新)→ 增删组用 replace 热更新提供商集合,清空即释放', () => {
@@ -1060,47 +1056,12 @@ describe('dsh-llm-fallback route groups · apply 接线', () => {
     expect(registered[0]?.dispose).toHaveBeenCalled();
   });
 
-  it('组请求(provider=组名)旧链 agent/request 监听器原样透传,不介入', async () => {
+  it('组请求(provider=组名)不再经过 agent/request 监听器(切换完全在适配器流内)', async () => {
     const { ctx, listeners } = stubCtx();
-    apply(ctx, {
-      fallbackChains: ['deepseek/deepseek-chat'],
-      groups: [rawGroup],
-    });
-    const onRequest = listeners.find(
-      (l) => l.event === 'agent/request',
-    )?.listener;
-    expect(onRequest).toBeDefined();
-    const seed = { provider: 'main', model: 'main' };
-    const next = vi.fn(async () => ({ ...seed }));
-    const result = await onRequest?.(
-      { agent: { session: { id: 's1' } }, turn: 0, step: 0 },
-      next,
-    );
-    expect(result).toEqual(seed);
-    expect(next).toHaveBeenCalledTimes(1);
-  });
-
-  it('组请求(provider=组名)旧链 agent/request-error 监听器原样透传决策', async () => {
-    const { ctx, listeners } = stubCtx();
-    apply(ctx, {
-      fallbackChains: ['deepseek/deepseek-chat'],
-      groups: [rawGroup],
-    });
-    const onError = listeners.find(
-      (l) => l.event === 'agent/request-error',
-    )?.listener;
-    expect(onError).toBeDefined();
-    const decision = { action: 'retry' };
-    const next = vi.fn(async () => decision);
-    const payload = {
-      provider: 'main',
-      agent: { session: { id: 's1' } },
-      turn: 0,
-      step: 0,
-      failure: { code: 'RATE_LIMIT', message: '429' },
-    };
-    const result = await onError?.(payload, next);
-    expect(result).toBe(decision);
-    expect(next).toHaveBeenCalledTimes(1);
+    apply(ctx, { groups: [rawGroup] });
+    expect(listeners.find((l) => l.event === 'agent/request')).toBeUndefined();
+    expect(
+      listeners.find((l) => l.event === 'agent/request-error'),
+    ).toBeUndefined();
   });
 });

@@ -1,5 +1,5 @@
 /**
- * 模型路由组区块（groups，0.9.0）：组列表 + 成员有序编辑。
+ * 模型路由组区块（groups，0.7.0）：组列表 + 成员有序编辑。
  *
  * 数据流转与时间窗区块一致：路由组数组作为 FallbackCard 单一草稿的普通
  * 字段（groups）流转，脏检查、revision 冲突检测与保存载荷全部走既有
@@ -141,6 +141,22 @@ export function GroupsSection(props: GroupsSectionProps): React.ReactElement {
     edit(patchGroup(groups, gi, (g) => ({ ...g, members })));
   }
 
+  /** 成员输入框录入 maxTokens（空串=清除覆盖；非法/非正整数不落草稿）。 */
+  function editMemberMaxTokens(gi: number, mi: number, text: string): void {
+    edit(
+      patchMember(groups, gi, mi, (m) => {
+        const next: GroupMemberInput = { provider: m.provider, model: m.model };
+        if (m.reasoningEffort !== undefined)
+          next.reasoningEffort = m.reasoningEffort;
+        const parsed = Number(text);
+        if (text.length > 0 && Number.isInteger(parsed) && parsed > 0) {
+          next.maxTokens = parsed;
+        }
+        return next;
+      }),
+    );
+  }
+
   return (
     <SectionCard
       title={t('sectionGroups')}
@@ -275,10 +291,27 @@ export function GroupsSection(props: GroupsSectionProps): React.ReactElement {
                                 model: m.model,
                               };
                               if (text.length > 0) next.reasoningEffort = text;
+                              if (m.maxTokens !== undefined)
+                                next.maxTokens = m.maxTokens;
                               return next;
                             }),
                           );
                         }}
+                      />
+                      <Input
+                        value={
+                          member.maxTokens !== undefined
+                            ? String(member.maxTokens)
+                            : ''
+                        }
+                        placeholder={t('groupMemberMaxTokensPlaceholder')}
+                        disabled={locked}
+                        inputMode="numeric"
+                        aria-label={`${t('groupMemberMaxTokens')} ${gi + 1}-${mi + 1}`}
+                        className="h-7 w-[110px] shrink-0 text-xs"
+                        onChange={(event) =>
+                          editMemberMaxTokens(gi, mi, event.target.value)
+                        }
                       />
                       <div className="flex shrink-0 items-center gap-0.5">
                         <Button

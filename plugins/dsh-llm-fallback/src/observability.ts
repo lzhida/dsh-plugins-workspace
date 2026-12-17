@@ -1,14 +1,12 @@
-// ── 切换可观测性(0.9.0)───────────────────────────────────────────
-// 三个数据面,全部只描述「本插件自己看到的活动」,不读取会话内容:
+// ── 切换可观测性(0.7.0;0.7.0 起数据面只来自路由组)────────────────
+// 两个数据面,全部只描述「本插件自己看到的活动」,不读取会话内容:
 // 1. usage     —— 按天 × 候选的活动计数(尝试/失败/冷却标记/切换),
 //                 进程内存累加,失败/切换等事件触发 + 卸载兜底,节流
 //                 (5s debounce)原子落盘到 DSH_HOME 下的 JSON 文件,
 //                 宿主重启后 load 恢复(损坏时回落空表)。
 // 2. recent    —— 最近切换事件环形缓冲(仅内存,重启清零)。
-// 3. incidents —— 「旧装配守卫」告警计数(仅内存):切换经 model.select
-//                 持久化后,下一个新 step 的 selection 应等于切换目标;
-//                 不一致说明 selection 未生效(配置被外部改写等),
-//                 面板可见、控制台告警,不干预请求。
+//                 0.7.0 起事件源是路由组适配器的组内成员切换
+//                 (groups.ts 的 deps.onSwitch)。
 // 统计数据仅本机(落盘也在 DSH_HOME),无外发。
 
 import { randomUUID } from 'node:crypto';
@@ -26,13 +24,13 @@ import { dirname } from 'node:path';
 
 /** 单候选单日的活动计数。 */
 export interface CandidateUsage {
-  /** 本插件在 agent/request 观察到的请求次数(seed 路由口径)。 */
+  /** 组适配器观察到的成员请求次数(每次成员尝试计数)。 */
   attempts: number;
-  /** 白名单内失败次数(agent/request-error,重试判定通过)。 */
+  /** 白名单内失败次数(成员失败,切换判定通过)。 */
   failures: number;
-  /** 记冷却次数(失败冷却标记;时间窗预填不计入此项)。 */
+  /** 记冷却次数(失败冷却标记)。 */
   cooldownMarks: number;
-  /** 切换次数(切换提交、退避未被 abort 的路径)。 */
+  /** 切换次数(组内成员切换,按目标成员路由计数)。 */
   switches: number;
 }
 
@@ -50,7 +48,9 @@ export interface UsageStats {
 export interface SwitchEvent {
   /** epoch ms。 */
   at: number;
-  /** 切换来源路由('provider/model';会话指定模型同样用其路由表示)。 */
+  /** 切换发生的路由组名。 */
+  group: string;
+  /** 切换来源路由('provider/model')。 */
   from: string;
   /** 切换目标路由。 */
   to: string;
@@ -70,8 +70,6 @@ export interface UsageSnapshot {
   candidates: Array<{ route: string } & CandidateUsage>;
   /** 最近切换事件(新的在前,最多 MAX_RECENT 条,进程内存)。 */
   recent: SwitchEvent[];
-  /** 旧装配守卫告警累计(进程内存,重启清零)。 */
-  incidents: number;
 }
 
 /** recent 环形缓冲容量。 */
@@ -246,12 +244,11 @@ export function persistUsageFile(file: string, stats: UsageStats): void {
   }
 }
 
-/** 组装面板快照(纯函数;sessions/cooldowns 视图由 index.ts 追加)。 */
+/** 组装面板快照(纯函数;cooldowns/groups/groupRoutes 视图由 index.ts 追加)。 */
 export function buildUsageSnapshot(
   stats: UsageStats,
   todayKey: string,
   recent: ReadonlyArray<SwitchEvent>,
-  incidents: number,
 ): UsageSnapshot {
   const day = stats.days[todayKey] ?? {};
   const candidates = Object.entries(day)
@@ -271,6 +268,5 @@ export function buildUsageSnapshot(
     totals,
     candidates,
     recent: recent.slice(0, MAX_RECENT),
-    incidents,
   };
 }

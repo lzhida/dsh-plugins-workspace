@@ -5,12 +5,9 @@ import { describe, expect, it } from 'vitest';
 import { PKG_NAME } from '../client/src/constants.ts';
 import { DICT } from '../client/src/dict.ts';
 import {
-  filteredCatalogGroups,
-  modelMatches,
-} from '../client/src/lib/catalog.ts';
-import {
   beginDraft,
   buildMutations,
+  groupsValid,
   isDirty,
   readSavedSettings,
   resolveView,
@@ -51,13 +48,14 @@ describe('dsh-llm-fallback client 契约', () => {
     expect(buildScript).toContain('@tailwindcss/cli');
   });
 
-  it('shadcn/ui 新依赖全部声明在 package.json devDependencies', () => {
+  it('shadcn/ui 依赖全部声明在 package.json devDependencies', () => {
     const pkg = JSON.parse(readPackageFile('../package.json')) as {
       devDependencies?: Record<string, string>;
     };
     const declared = Object.keys(pkg.devDependencies ?? {});
     // 样式与组件体系依赖：Tailwind v4 + Radix 原语 + CVA 工具链。
     // 均为构建期依赖（bundle 进产物），保持 devDependencies 不进运行时。
+    // 0.7.0：checkbox/scroll-area 随旧队列/时间窗 UI 一并移除，仅剩 switch。
     for (const name of [
       'tailwindcss',
       '@tailwindcss/cli',
@@ -65,10 +63,15 @@ describe('dsh-llm-fallback client 契约', () => {
       'clsx',
       'tailwind-merge',
       '@radix-ui/react-switch',
-      '@radix-ui/react-checkbox',
-      '@radix-ui/react-scroll-area',
     ]) {
       expect(declared, `${name} 应声明在 devDependencies`).toContain(name);
+    }
+    const undeclared = [
+      '@radix-ui/react-checkbox',
+      '@radix-ui/react-scroll-area',
+    ];
+    for (const name of undeclared) {
+      expect(declared, `${name} 已随旧链移除,不应残留`).not.toContain(name);
     }
   });
 
@@ -209,6 +212,28 @@ describe('配置卡字典与主题', () => {
     }
   });
 
+  it('旧链文案键已随 UI 移除（队列/时间窗/候选级参数不留残键）', () => {
+    for (const key of [
+      'queue',
+      'queueEmpty',
+      'fallbackN',
+      'stale',
+      'clearStale',
+      'queueEffort',
+      'queueMaxTokens',
+      'catalog',
+      'catalogSearch',
+      'maxRetries',
+      'sectionTimeWindow',
+      'timeWindowEnabled',
+      'twPreset',
+      'twInvalid',
+    ]) {
+      expect(DICT.zh[key], `zh.${key} 应已删除`).toBeUndefined();
+      expect(DICT.en[key], `en.${key} 应已删除`).toBeUndefined();
+    }
+  });
+
   it('样式产物接入 dsh 主题 token（明暗双模式），不再硬编码灰阶', () => {
     // Tailwind 语义 token 经 @theme inline 全部内联为宿主 --dsw-alias-*
     // var() 引用（客户端 Theme inspect 提供方列出的 alias token，明暗
@@ -241,53 +266,7 @@ describe('配置卡字典与主题', () => {
   });
 });
 
-// ── 模型搜索过滤纯函数 ──────────────────────────────────────────────
-
-describe('模型搜索过滤纯函数', () => {
-  const groups = [
-    {
-      id: 'glm-coding-plan',
-      models: [
-        { id: 'glm-5.3-flash', name: 'GLM 5.3 Flash' },
-        { id: 'glm-5.3', name: 'GLM 5.3' },
-      ],
-    },
-    {
-      id: 'deepseek',
-      models: [{ id: 'deepseek-chat', name: 'DeepSeek Chat' }],
-    },
-  ];
-
-  it('空搜索词(含纯空白)不过滤,返回全部分组', () => {
-    expect(filteredCatalogGroups(groups, '')).toHaveLength(2);
-    expect(filteredCatalogGroups(groups, '   ')).toHaveLength(2);
-  });
-
-  it('按模型 id / 显示名 / provider 分组名大小写不敏感子串过滤', () => {
-    // 模型 id
-    const byId = filteredCatalogGroups(groups, 'FLASH');
-    expect(byId).toHaveLength(1);
-    expect(byId[0].id).toBe('glm-coding-plan');
-    expect(byId[0].models.map((m) => m.id)).toEqual(['glm-5.3-flash']);
-    // 显示名
-    const byName = filteredCatalogGroups(groups, 'deepseek chat');
-    expect(byName).toHaveLength(1);
-    expect(byName[0].models.map((m) => m.id)).toEqual(['deepseek-chat']);
-    // provider 分组名命中 → 该组全部模型保留
-    const byProvider = filteredCatalogGroups(groups, 'GLM-CODING');
-    expect(byProvider).toHaveLength(1);
-    expect(byProvider[0].models).toHaveLength(2);
-    // 谓词与过滤管线结果一致
-    expect(modelMatches(groups[1], groups[1].models[0], 'CHAT')).toBe(true);
-    expect(modelMatches(groups[1], groups[1].models[0], 'glm')).toBe(false);
-  });
-
-  it('无任何命中时返回空数组(UI 据此渲染空态文案)', () => {
-    expect(filteredCatalogGroups(groups, '不存在的模型')).toEqual([]);
-  });
-});
-
-// ── 配置卡设置镜像（熔断三字段：宿主 schema ↔ client 读写面）────────
+// ── 配置卡设置镜像（熔断三字段 + 路由组：宿主 schema ↔ client 读写面）──
 
 describe('配置卡设置镜像（熔断三字段）', () => {
   it('空快照按 schema 缺省显示熔断三字段（开关 true / 封顶 30 分钟 / 观察期 10 分钟）', () => {
@@ -313,15 +292,20 @@ describe('配置卡设置镜像（熔断三字段）', () => {
     expect(zero.cooldownStabilizationMs).toBe(0);
   });
 
-  it('保存载荷含熔断三字段(set op),脏检查对其敏感', () => {
+  it('保存载荷 7 个 set op（6 基础字段 + groups）,脏检查对其敏感', () => {
     const saved = readSavedSettings(null, 1);
     const ops = buildMutations(saved);
     const paths = ops.map((op) => op.path.join('.'));
-    expect(paths).toContain('cooldownBreakerEnabled');
-    expect(paths).toContain('cooldownBreakerCapMs');
-    expect(paths).toContain('cooldownStabilizationMs');
-    expect(paths).toContain('groups');
-    expect(ops.length).toBe(11); // 0.6.0:retriesBeforeSwitch op 已随字段移除;0.9.0 增 groups
+    expect(paths).toEqual([
+      'enabled',
+      'cooldownEnabled',
+      'cooldownMs',
+      'cooldownBreakerEnabled',
+      'cooldownBreakerCapMs',
+      'cooldownStabilizationMs',
+      'groups',
+    ]);
+    expect(ops.length).toBe(7);
     const changed = readSavedSettings(
       { ...saved, cooldownStabilizationMs: 0 },
       1,
@@ -345,108 +329,224 @@ describe('配置卡设置镜像（熔断三字段）', () => {
   });
 });
 
-describe('配置卡设置镜像（候选级参数覆盖）', () => {
-  it('readSavedSettings 宽容归一覆盖字段(非法/空值不带键)', () => {
+describe('配置卡设置镜像（路由组成员覆盖）', () => {
+  it('readSavedSettings 宽容归一组与成员(非法值不带键,组缺显示名补空串)', () => {
     const saved = readSavedSettings(
       {
-        fallbackChains: [
-          { provider: 'a', model: 'x' },
+        groups: [
           {
-            provider: 'b',
-            model: 'y',
-            reasoningEffort: 'high',
-            maxTokens: 4096,
+            name: 'g1',
+            members: [
+              { provider: 'prov', model: 'm1' },
+              {
+                provider: 'prov',
+                model: 'm2',
+                reasoningEffort: 'high',
+                maxTokens: 4096,
+              },
+              {
+                provider: 'prov',
+                model: 'm3',
+                reasoningEffort: '',
+                maxTokens: 'bad',
+              },
+              { provider: 'prov', model: 'm4', maxTokens: 1.5 },
+            ],
           },
-          { provider: 'c', model: 'z', reasoningEffort: '', maxTokens: 'bad' },
-          { provider: 'd', model: 'w', maxTokens: 1.5 },
+          { name: 'no-members' },
         ],
       },
       1,
     );
-    expect(saved.queue[0]).toEqual({ provider: 'a', model: 'x' });
-    expect(saved.queue[1]).toEqual({
-      provider: 'b',
-      model: 'y',
+    expect(saved.groups[0].displayName).toBe('');
+    expect(saved.groups[0].members[0]).toEqual({
+      provider: 'prov',
+      model: 'm1',
+    });
+    expect(saved.groups[0].members[1]).toEqual({
+      provider: 'prov',
+      model: 'm2',
       reasoningEffort: 'high',
       maxTokens: 4096,
     });
     // 非法值宽容丢弃 → 未配置(保存闸交宿主 schema)
-    expect(saved.queue[2]).toEqual({ provider: 'c', model: 'z' });
+    expect(saved.groups[0].members[2]).toEqual({
+      provider: 'prov',
+      model: 'm3',
+    });
     // 非整数(1.5)与配置侧 error 口径对齐:归为未配置,不静默 floor 成 1
-    expect(saved.queue[3]).toEqual({ provider: 'd', model: 'w' });
+    expect(saved.groups[0].members[3]).toEqual({
+      provider: 'prov',
+      model: 'm4',
+    });
+    // 无成员的组保留(空 members 数组),合法性交给 groupsValid
+    expect(saved.groups[1]).toEqual({
+      name: 'no-members',
+      displayName: '',
+      description: '',
+      members: [],
+    });
   });
 
   it('beginDraft/resolveView 克隆保留覆盖字段', () => {
     const saved = readSavedSettings(
       {
-        fallbackChains: [
+        groups: [
           {
-            provider: 'b',
-            model: 'y',
-            reasoningEffort: 'high',
-            maxTokens: 4096,
+            name: 'g1',
+            members: [
+              {
+                provider: 'prov',
+                model: 'm1',
+                reasoningEffort: 'high',
+                maxTokens: 4096,
+              },
+            ],
           },
         ],
       },
       1,
     );
     const draft = beginDraft(saved);
-    expect(draft.queue[0]).toEqual({
-      provider: 'b',
-      model: 'y',
+    expect(draft.groups[0].members[0]).toEqual({
+      provider: 'prov',
+      model: 'm1',
       reasoningEffort: 'high',
       maxTokens: 4096,
     });
     const view = resolveView(saved, draft);
-    expect(view.queue).toEqual(draft.queue);
+    expect(view.groups).toEqual(draft.groups);
     expect(isDirty(view, saved)).toBe(false);
   });
 
-  it('buildMutations 保存载荷仅携带已配置覆盖字段;脏检查对其敏感', () => {
+  it('buildMutations 的 groups 载荷仅携带已配置覆盖字段;脏检查对其敏感', () => {
     const saved = readSavedSettings(
       {
-        fallbackChains: [
-          { provider: 'a', model: 'x' },
+        groups: [
           {
-            provider: 'b',
-            model: 'y',
-            reasoningEffort: 'high',
-            maxTokens: 4096,
+            name: 'g1',
+            displayName: '组一',
+            description: '主链',
+            members: [
+              { provider: 'prov', model: 'm1' },
+              {
+                provider: 'prov',
+                model: 'm2',
+                reasoningEffort: 'high',
+                maxTokens: 4096,
+              },
+            ],
           },
         ],
       },
       1,
     );
     const ops = buildMutations(saved);
-    const chainsOp = ops.find((op) => op.path.join('.') === 'fallbackChains');
-    expect(chainsOp).toBeDefined();
-    expect(chainsOp?.value).toEqual([
-      { provider: 'a', model: 'x' },
+    const groupsOp = ops.find((op) => op.path.join('.') === 'groups');
+    expect(groupsOp).toBeDefined();
+    expect(groupsOp?.value).toEqual([
       {
-        provider: 'b',
-        model: 'y',
-        reasoningEffort: 'high',
-        maxTokens: 4096,
+        name: 'g1',
+        displayName: '组一',
+        description: '主链',
+        members: [
+          { provider: 'prov', model: 'm1' },
+          {
+            provider: 'prov',
+            model: 'm2',
+            reasoningEffort: 'high',
+            maxTokens: 4096,
+          },
+        ],
       },
     ]);
-    // 改覆盖字段(路由不变) → 脏检查必须亮(sameQueue 参与比较)
+    // 改成员覆盖字段(组名不变) → 脏检查必须亮(JSON 序列化比较)
     const changedView: typeof saved = {
       ...saved,
-      queue: saved.queue.map((r, i) =>
-        i === 0 ? { ...r, maxTokens: 1024 } : r,
-      ),
+      groups: saved.groups.map((g) => ({
+        ...g,
+        members: g.members.map((m, i) =>
+          i === 0 ? { ...m, maxTokens: 1024 } : m,
+        ),
+      })),
     };
     expect(isDirty(changedView, saved)).toBe(true);
   });
 
-  it('候选级覆盖的中英文案齐备(配置卡不留裸键)', () => {
+  it('groupsValid:空成员/非法组名/成员指向路由组自身 provider 均不可写出', () => {
+    const ok: typeof readSavedSettings extends never ? never : never =
+      null as never;
+    void ok;
+    expect(
+      groupsValid([
+        {
+          name: 'g1',
+          displayName: '',
+          description: '',
+          members: [{ provider: 'prov', model: 'm1' }],
+        },
+      ]),
+    ).toBe(true);
+    // 空成员组
+    expect(
+      groupsValid([
+        {
+          name: 'g1',
+          displayName: '',
+          description: '',
+          members: [],
+        },
+      ]),
+    ).toBe(false);
+    // 组名含斜杠
+    expect(
+      groupsValid([
+        {
+          name: 'bad/name',
+          displayName: '',
+          description: '',
+          members: [{ provider: 'prov', model: 'm1' }],
+        },
+      ]),
+    ).toBe(false);
+    // 成员 provider 等于另一组名(自嵌套)
+    expect(
+      groupsValid([
+        {
+          name: 'g1',
+          displayName: '',
+          description: '',
+          members: [{ provider: 'g2', model: 'm1' }],
+        },
+        {
+          name: 'g2',
+          displayName: '',
+          description: '',
+          members: [{ provider: 'prov', model: 'm1' }],
+        },
+      ]),
+    ).toBe(false);
+  });
+
+  it('路由组区块的中英文案齐备(配置卡不留裸键)', () => {
     for (const key of [
-      'queueEffort',
-      'queueEffortHint',
-      'queueEffortPlaceholder',
-      'queueMaxTokens',
-      'queueMaxTokensHint',
-      'queueMaxTokensPlaceholder',
+      'sectionGroups',
+      'groupsHint',
+      'groupsAdd',
+      'groupsRemove',
+      'groupsEmpty',
+      'groupsInvalid',
+      'groupName',
+      'groupNamePlaceholder',
+      'groupDisplayName',
+      'groupDesc',
+      'groupMembers',
+      'groupMembersEmpty',
+      'groupAddMember',
+      'groupMemberEffort',
+      'groupMemberEffortPlaceholder',
+      'groupMemberMaxTokens',
+      'groupMemberMaxTokensPlaceholder',
     ]) {
       expect(DICT.zh[key], `zh.${key} 缺失`).toBeTruthy();
       expect(DICT.en[key], `en.${key} 缺失`).toBeTruthy();
@@ -601,9 +701,9 @@ describe('配置卡国际化（apply 行为）', () => {
   });
 });
 
-// ── 配置卡状态面板（0.9.0 切换可观测性）─────────────────────────────
+// ── 配置卡状态面板（0.7.0 路由组面板化）────────────────────────────
 
-describe('配置卡状态面板(0.9.0)', () => {
+describe('配置卡状态面板(0.7.0)', () => {
   it('dict 含 runtime 键组且 zh/en 均非空', () => {
     for (const key of [
       'runtimeTitle',
@@ -611,9 +711,20 @@ describe('配置卡状态面板(0.9.0)', () => {
       'runtimeAttempts',
       'runtimeFailures',
       'runtimeSwitches',
-      'runtimeIncidents',
-      'runtimeIncidentsHint',
       'runtimeCooldowns',
+      'runtimeGroups',
+      'runtimeGroupsEmpty',
+      'runtimeCooling',
+      'runtimeMemberPrimary',
+      'runtimeCooldownRoutes',
+      'runtimeSrcReported',
+      'runtimeSrcQuota',
+      'runtimeSrcRetryAfter',
+      'runtimeSrcBreaker',
+      'runtimeSrcDefault',
+      'runtimeSticky',
+      'runtimeStickyEmpty',
+      'runtimeStickySeqHint',
       'runtimeRecent',
       'runtimeRecentEmpty',
     ]) {

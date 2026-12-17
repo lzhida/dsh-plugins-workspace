@@ -1,8 +1,8 @@
 /**
- * 模型路由组(0.7.0 起):每个组是一个独立的 dsh 提供商——provider id 即组名,
- * 该 provider 下只暴露一个同名模型。组内按配置顺序依次尝试成员,成员不可用
- * (白名单失败码)时自动切到下一个成员——会话侧只看到组这个提供商,切换全程
- * 在适配器内部完成,用户无感知。
+ * 模型路由组(0.7.0 起为本插件唯一机制):每个组是一个独立的
+ * dsh 提供商——provider id 即组名,该 provider 下只暴露一个同名模型。组内
+ * 按配置顺序依次尝试成员,成员不可用(白名单失败码)时自动切到下一个成员
+ * ——会话侧只看到组这个提供商,切换全程在适配器内部完成,用户无感知。
  *
  * 宿主契约(0.3.0-rc.2 实测,@deepseek-ai/dsh-llm):
  * - 适配器经 `ctx.llm.registerAdapter(providers, adapter)` 注册(一个适配器
@@ -14,30 +14,44 @@
  *   **元数据决定"外层怎么改请求"**,因此组的元数据策略见 resolveGroupModel。
  * - `stream(options)` 收到的 options 已合并组 provider 的 resolvedConfig
  *   (provider 与 model 都是组名);对成员发起嵌套 `ctx.llm.stream` 时改写
- *   provider/model(以及成员级 reasoningEffort 覆盖)。嵌套调用返回的
- *   `finish{kind:'error'}` 是成员失败的唯一形态(宿主把适配器 throw 归一成
- *   该 chunk;外层 `llm/stream` 中间件 throw 则直接抛出)。
+ *   provider/model(以及成员级 reasoningEffort/maxTokens 覆盖)。嵌套调用
+ *   返回的 `finish{kind:'error'}` 是成员失败的唯一形态(宿主把适配器 throw
+ *   归一成该 chunk;外层 `llm/stream` 中间件 throw 则直接抛出)。
  *
- * 切换判定(与旧链一致的失败分类):
+ * 切换判定:
  * - 仅 `isFailureRetryable(failure, cfg.retryableCodes)`(默认白名单含配额/
  *   限流/5xx/超时/传输/空响应/UNSUPPORTED_REASONING_EFFORT/UNKNOWN_MODEL/
  *   HTTP_408)且**尚未输出任何内容块**时切下一成员;非白名单失败、或已输出
  *   内容后的失败不切换(半截输出无法无损回滚),原样交给宿主。
- * - 成员失败记冷却(沿用共享冷却表/熔断表,与旧链口径一致——键为成员真实
- *   `provider/model`,故成员在旧链里也会被一并冷却);组内跳过仍在冷却期的
- *   成员,观察期(熔断半开)成员降为低优先级;全部在冷却时降级回原序。
+ * - 成员失败记冷却(共享冷却表/熔断表,键为成员真实 `provider/model`);
+ *   组内跳过仍在冷却期的成员,观察期(熔断半开)成员降为低优先级;
+ *   全部在冷却时降级回原序。
  * - 全部成员耗尽 → 以最后一个失败作为终态 error finish 返回。
  *
+ * 0.7.0 增强(对齐 magpie 网关的路由组体验):
+ * - **会话粘性路由**:同一会话在上次成功成员健康(未冷却)时优先复用它,
+ *   失败或冷却后回到配置顺序;失败切换照常发生。routes 表按会话记最近
+ *   成员(有界 LRU,MAX_GROUP_ROUTE_SESSIONS)。
+ * - **成员级 maxTokens 覆盖**:派发嵌套请求时覆盖输出上限(缺省透传会话
+ *   原值),与会话成员级 reasoningEffort 覆盖同型。
+ * - **组内切换可观测性**:每次成员切换 bumpSwitch(按目标成员路由计数)+
+ *   deps.onSwitch 事件(index.ts 写入 recent 环形缓冲);GroupRouteUsage
+ *   记录每会话累计切换请求数(switches)。
+ * - **动态 badge**:`listModels` 的条目带 `badge: "→ <member>"` 显示该组
+ *   最近实际服务的成员;成员变化时经 deps.onServingChanged 通知接线层
+ *   广播 `llm/models-updated` 刷新目录(magpie owned_by 语义的对应物)。
+ * - **冷却来源面板**:成员冷却标记经 deps.onCooldownMarked 上报决策来源
+ *   (quota-window / reported-reset / retry-after / breaker)与到期时间,
+ *   状态面板据此展示"预计重置时间"。
+ *
  * 已知限制(v1,计划 §假设):
- * - 成员级 `reasoningEffort` 覆盖写进嵌套请求;未配置成员力度的成员沿用会话
- *   选择的力度,不支持时宿主报 UNSUPPORTED_REASONING_EFFORT(在白名单内,
- *   该成员被跳过切下一个)。
  * - 组元数据取成员并集/交集生成(见 resolveGroupModel):不声明
- *   `defaultMaxTokens`(各成员嵌套调用时自行回填自己的默认上限);
- *   `reasoning.defaultEffort` 不声明(避免外层 materialize 后串给其它成员,
- *   未选力度时每个成员各自采用自己的默认力度)。
+ *   `defaultMaxTokens`(各成员嵌套调用时自行回填自己的默认上限,成员级
+ *   maxTokens 覆盖在嵌套请求上生效);`reasoning.defaultEffort` 不声明
+ *   (避免外层 materialize 后串给其它成员,未选力度时每个成员各自采用
+ *   自己的默认力度)。
  * - 外层按组的 `systemPromptUpdate`/`toolUpdate` 投影一次;仅当全部成员声明
- *   一致时才透出,否则按缺省(完整工具声明/每轮重发)处理,保证成员都能消费。
+ *   一致时才投影,否则按缺省(完整工具声明/每轮重发)处理,保证成员都能消费。
  * - 历史 assistant 消息的 replayState 只对同一 adapter 保留;组内嵌套调用
  *   成员适配器时组 provider 的历史 replayState 会被宿主剥离,不跨成员
  *   重放(接受)。
@@ -64,9 +78,15 @@ import {
   type ModelGroup,
   type ResolvedConfig,
 } from './config.ts';
-import { bumpAttempt, bumpCooldownMark, bumpFailure } from './observability.ts';
-import type { UsageStats } from './observability.ts';
-import { resolveCooldownDuration } from './quota.ts';
+import {
+  bumpAttempt,
+  bumpCooldownMark,
+  bumpFailure,
+  bumpSwitch,
+  type SwitchEvent,
+  type UsageStats,
+} from './observability.ts';
+import { type CooldownDuration, resolveCooldownDuration } from './quota.ts';
 import {
   advanceBreaker,
   breakerFailures,
@@ -89,6 +109,11 @@ export interface GroupRouteUsage {
   member: string;
   /** 记录时间(毫秒时间戳)。 */
   at: number;
+  /**
+   * 本会话累计发生过的"组内切换后成功"请求数(粘性路由的 seq 语义;
+   * 仅成功请求计数,全失败的请求不计)。
+   */
+  switches: number;
 }
 
 /** 组适配器嵌套调用宿主 LLM 运行时的能力面(便于单测注入假实现)。 */
@@ -109,16 +134,26 @@ export interface GroupAdapterDeps {
   getConfig(): ResolvedConfig;
   /** 宿主 LLM 运行时能力(嵌套成员调用 + 元数据解析)。 */
   llm: GroupLlmFacade;
-  /** 共享冷却表(与旧回退链同一张,键为真实 `provider/model`)。 */
+  /** 共享冷却表(键为真实 `provider/model`)。 */
   cooldowns: Map<string, number>;
-  /** 共享熔断表(与旧回退链同一张)。 */
+  /** 共享熔断表。 */
   breakers: Map<string, BreakerEntry>;
   /** 共享观测统计(按真实成员路由计数)。 */
   usage: UsageStats;
-  /** 请求持久化刷新(5s debounce,同旧链)。 */
+  /** 请求持久化刷新(5s debounce)。 */
   scheduleFlush(): void;
-  /** 会话→最近实际成员 的记录表(有界 LRU,状态路由读取)。 */
+  /** 会话→最近实际成员 的记录表(有界 LRU,状态路由读取 + 粘性路由)。 */
   routes: Map<string, GroupRouteUsage>;
+  /** 组内成员切换事件(每次 hop 一条;接线层写入 recent 环形缓冲)。 */
+  onSwitch?: (event: SwitchEvent) => void;
+  /** 组实际服务成员变化通知(接线层去重后广播 llm/models-updated 刷新 badge)。 */
+  onServingChanged?: (group: string, member: string) => void;
+  /** 成员冷却标记通知(带决策来源与到期时间;状态面板展示冷却来源)。 */
+  onCooldownMarked?: (
+    route: string,
+    untilMs: number,
+    source: CooldownDuration['source'],
+  ) => void;
   /** 可注入时钟(测试);缺省 Date.now。 */
   now?: () => number;
   /** 可注入日志(测试);缺省 console.log。 */
@@ -190,14 +225,17 @@ function abortFailure(signal: AbortSignal | undefined): LlmFailure {
   return { message: 'request aborted', code: 'ABORTED' };
 }
 
-// ── 组内成员排序(冷却/熔断感知)──────────────────────────────────────
+// ── 组内成员排序(冷却/熔断感知 + 会话粘性)────────────────────────────
 
 /**
  * 决定一次组请求的成员尝试顺序(纯函数,便于单测):
- * 1. 冷却关闭 → 原配置顺序;
- * 2. 冷却开启 → 过滤仍在冷却期的成员;若全部在冷却 → 降级回原序(仍全量尝试);
- * 3. 熔断观察期开启 → 观察期内(`breakerFailures > 0`)的成员降到未观察期成员
- *    之后(两组内部保持原序)——与旧链 nextCandidate 的观察期降级口径一致。
+ * 1. 冷却关闭 → 原配置顺序(粘性成员仍提前);
+ * 2. 冷却开启 → 过滤仍在冷却期的成员;若全部在冷却 → 降级回原序(仍全量
+ *    尝试,且不应用粘性——粘性只在健康成员里生效);
+ * 3. 熔断观察期开启 → 观察期内(`breakerFailures > 0`)的成员降到未观察期
+ *    成员之后(两组内部保持原序);
+ * 4. 粘性成员(0.7.0 起):该会话上次成功的成员若仍在尝试列表里(未冷却)
+ *    → 提到最前。粘性不改变其余成员的相对顺序,失败/冷却后自然回落。
  */
 export function groupMemberOrder(
   members: readonly GroupMember[],
@@ -205,21 +243,33 @@ export function groupMemberOrder(
   cooldowns: ReadonlyMap<string, number>,
   breakers: ReadonlyMap<string, BreakerEntry>,
   now: number,
+  sticky?: GroupMember,
 ): GroupMember[] {
+  const sameRoute = (a: GroupMember, b: GroupMember): boolean =>
+    a.provider === b.provider && a.model === b.model;
+  const bringToFront = (list: GroupMember[]): GroupMember[] => {
+    if (sticky === undefined) return list;
+    const index = list.findIndex((member) => sameRoute(member, sticky));
+    if (index <= 0) return list;
+    const reordered = [...list];
+    const picked = reordered.splice(index, 1)[0];
+    if (picked !== undefined) reordered.unshift(picked);
+    return reordered;
+  };
   const base = [...members];
-  if (!cfg.cooldownEnabled) return base;
-  let available = base.filter(
+  if (!cfg.cooldownEnabled) return bringToFront(base);
+  const available = base.filter(
     (member) => !isCoolingDown(cooldowns, member, now),
   );
-  if (available.length === 0) available = base;
-  if (!cfg.cooldownBreakerEnabled) return available;
+  if (available.length === 0) return base;
+  if (!cfg.cooldownBreakerEnabled) return bringToFront(available);
   const normal: GroupMember[] = [];
   const probation: GroupMember[] = [];
   for (const member of available) {
     if (breakerFailures(breakers, member, now) > 0) probation.push(member);
     else normal.push(member);
   }
-  return [...normal, ...probation];
+  return bringToFront([...normal, ...probation]);
 }
 
 // ── 组元数据(模型选择器 + 每次请求外层投影的依据)────────────────────
@@ -258,7 +308,7 @@ function unionReasoningEfforts(
 }
 
 /**
- * 所有成功成员对某个"请求整形能力"的声明一致时才透出;不一致(含部分缺省)
+ * 所有成功成员对某个"请求整形能力"的声明一致时才输出;不一致(含部分缺省)
  * 时返回 undefined(缺省 = 宿主按最保守的每轮完整声明处理,各成员都能消费)。
  */
 function consistentCapability<
@@ -287,12 +337,35 @@ export function createGroupAdapter(deps: GroupAdapterDeps): LlmAdapter {
     return deps.getConfig().groups.find((group) => group.name === provider);
   }
 
+  /** 该组最近一次实际服务的成员(跨会话取最新;badge 数据源)。 */
+  function lastServingMember(groupName: string): string | undefined {
+    let latest: GroupRouteUsage | undefined;
+    for (const route of deps.routes.values()) {
+      if (route.group !== groupName) continue;
+      if (latest === undefined || route.at > latest.at) latest = route;
+    }
+    return latest?.member;
+  }
+
+  /** 会话粘性:该会话在本组上次成功的成员(不在本组/无会话 → undefined)。 */
+  function pickStickyMember(
+    group: ModelGroup,
+    sessionId: string | undefined,
+  ): GroupMember | undefined {
+    if (sessionId === undefined || sessionId.length === 0) return undefined;
+    const route = deps.routes.get(sessionId);
+    if (route === undefined || route.group !== group.name) return undefined;
+    return group.members.find(
+      (member) => `${member.provider}/${member.model}` === route.member,
+    );
+  }
+
   /**
    * 解析组的元数据(宿主 prepareCall 每次请求都会调):
    * - 依次解析全部成员的元数据,失败成员跳过(signal 中止则原样抛出);
    * - 全部失败 → 抛 UNKNOWN_MODEL(列各成员失败原因);
    * - 身份/上下文字段取首个成功成员;`reasoning.efforts` 取并集且不声明
-   *   `defaultEffort`;`systemPromptUpdate`/`toolUpdate` 仅在全体一致时透出;
+   *   `defaultEffort`;`systemPromptUpdate`/`toolUpdate` 仅在全体一致时投影;
    *   不声明 `defaultMaxTokens`(由各成员嵌套调用时回填自己的默认上限)。
    */
   async function resolveGroupModel(
@@ -373,7 +446,7 @@ export function createGroupAdapter(deps: GroupAdapterDeps): LlmAdapter {
 
   // ── 观测与冷却记录 ──────────────────────────────────────────────
 
-  /** 成员失败:计入统计 + 冷却/熔断(口径与旧链 agent/request-error 一致)。 */
+  /** 成员失败:计入统计 + 冷却/熔断(白名单判定在调用方,已确保通过)。 */
   function recordMemberFailure(
     member: GroupMember,
     failure: LlmFailure,
@@ -403,6 +476,8 @@ export function createGroupAdapter(deps: GroupAdapterDeps): LlmAdapter {
     });
     markCooldown(deps.cooldowns, member, timestamp, cooldown.durationMs);
     bumpCooldownMark(deps.usage, dayKey, route);
+    // 冷却来源上报(0.7.0):状态面板按来源展示"预计重置时间"。
+    deps.onCooldownMarked?.(route, cooldown.untilMs, cooldown.source);
     if (cfg.cooldownBreakerEnabled) {
       advanceBreaker(
         deps.breakers,
@@ -419,29 +494,35 @@ export function createGroupAdapter(deps: GroupAdapterDeps): LlmAdapter {
     }
   }
 
-  /** 记录某会话最近一次组请求实际成功使用的成员(有界 LRU)。 */
+  /** 记录某会话最近一次组请求实际成功使用的成员(有界 LRU + 粘性数据源)。 */
   function recordRoute(
     group: ModelGroup,
     member: GroupMember,
     sessionId: string | undefined,
     timestamp: number,
+    switched: boolean,
   ): void {
     if (sessionId === undefined || sessionId.length === 0) return;
-    const key = sessionId;
-    deps.routes.delete(key);
-    deps.routes.set(key, {
+    const servedBy = `${member.provider}/${member.model}`;
+    const previous = deps.routes.get(sessionId);
+    const switches = (previous?.switches ?? 0) + (switched ? 1 : 0);
+    deps.routes.delete(sessionId);
+    deps.routes.set(sessionId, {
       group: group.name,
-      member: `${member.provider}/${member.model}`,
+      member: servedBy,
       at: timestamp,
+      switches,
     });
     while (deps.routes.size > MAX_GROUP_ROUTE_SESSIONS) {
       const oldest = deps.routes.keys().next();
       if (oldest.done) break;
       deps.routes.delete(oldest.value);
     }
+    // 实际服务成员通知(接线层去重后广播目录刷新,badge 跟随变化)。
+    deps.onServingChanged?.(group.name, servedBy);
   }
 
-  // ── 请求分发:组内顺序切换 ────────────────────────────────────────
+  // ── 请求分发:组内顺序切换(粘性优先)─────────────────────────────
 
   async function* stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
     const cfg = deps.getConfig();
@@ -455,12 +536,14 @@ export function createGroupAdapter(deps: GroupAdapterDeps): LlmAdapter {
       return;
     }
     const timestamp = now();
+    const sticky = pickStickyMember(group, options.sessionId);
     const order = groupMemberOrder(
       group.members,
       cfg,
       deps.cooldowns,
       deps.breakers,
       timestamp,
+      sticky,
     );
     if (order.length === 0) {
       yield errorFinish({
@@ -495,6 +578,9 @@ export function createGroupAdapter(deps: GroupAdapterDeps): LlmAdapter {
         memberOptions.reasoningEffort =
           member.reasoningEffort as ReasoningEffortId;
       }
+      if (member.maxTokens !== undefined) {
+        memberOptions.maxTokens = member.maxTokens;
+      }
 
       const buffered: StreamChunk[] = [];
       let committed = false;
@@ -528,7 +614,13 @@ export function createGroupAdapter(deps: GroupAdapterDeps): LlmAdapter {
                   `[dsh-llm-fallback] route group ${group.name}: served by ${member.provider}/${member.model}${switched ? ' (switched)' : ''}`,
                 );
               }
-              recordRoute(group, member, options.sessionId, finishedAt);
+              recordRoute(
+                group,
+                member,
+                options.sessionId,
+                finishedAt,
+                switched,
+              );
             }
             for (const item of buffered) yield item;
             yield chunk;
@@ -594,6 +686,20 @@ export function createGroupAdapter(deps: GroupAdapterDeps): LlmAdapter {
         return;
       }
       switched = true;
+      // 切换可观测性(0.7.0):按目标成员路由计切换数 + 上报切换事件
+      // (接线层写入 recent 环形缓冲;最近事件与状态面板可见)。
+      bumpSwitch(deps.usage, dayKeyOfDate(timestamp), cooldownKey(next));
+      deps.scheduleFlush();
+      deps.onSwitch?.({
+        at: now(),
+        group: group.name,
+        from: `${member.provider}/${member.model}`,
+        to: `${next.provider}/${next.model}`,
+        reason: failure.code,
+        ...(options.sessionId !== undefined && options.sessionId.length > 0
+          ? { sessionId: options.sessionId }
+          : {}),
+      });
       log(
         `[dsh-llm-fallback] route group ${group.name}: ${member.provider}/${member.model} failed (${failure.code}: ${failure.message}), switching to ${next.provider}/${next.model}`,
       );
@@ -631,12 +737,18 @@ export function createGroupAdapter(deps: GroupAdapterDeps): LlmAdapter {
       const group = findGroup(provider);
       if (group === undefined) return [];
       const description = groupDescription(group);
+      const serving = lastServingMember(group.name);
       return [
         {
           provider: group.name,
           id: group.name,
           name: groupDisplayName(group),
           ...(description.length > 0 ? { description } : {}),
+          // 动态 badge(0.7.0):显示该组最近实际服务的成员;成员变化时
+          // 接线层广播 llm/models-updated 刷新目录(见 recordRoute)。
+          ...(serving !== undefined
+            ? { badge: { text: `→ ${serving}`, tone: 'info' as const } }
+            : {}),
         },
       ];
     },
